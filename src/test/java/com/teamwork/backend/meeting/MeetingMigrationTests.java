@@ -1,0 +1,154 @@
+package com.teamwork.backend.meeting;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+
+import com.teamwork.backend.TestcontainersConfiguration;
+import com.teamwork.backend.user.User;
+import com.teamwork.backend.user.UserRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * Kiểm tra cấu trúc cột, index và ràng buộc ở mức PostgreSQL 17 cho migration của issue #27.
+ */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+class MeetingMigrationTests {
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private MeetingRepository meetingRepository;
+
+	@Autowired
+	private MeetingTimeSlotRepository slotRepository;
+
+	@Autowired
+	private MeetingParticipantRepository participantRepository;
+
+	@Autowired
+	private UserRepository userRepository;
+
+	private User creator;
+
+	@BeforeEach
+	void setUpUsers() {
+		this.participantRepository.deleteAll();
+		this.meetingRepository.deleteAll();
+		this.userRepository.deleteAll();
+		this.creator = this.userRepository.saveAndFlush(new User("Nguyễn Văn A", "a@example.com", "$2a$10$hash"));
+	}
+
+	@AfterEach
+	void cleanUp() {
+		this.participantRepository.deleteAll();
+		this.meetingRepository.deleteAll();
+		this.userRepository.deleteAll();
+	}
+
+	@Test
+	void createsExpectedColumnTypesAndIndexes() {
+		for (String table : new String[] { "meetings", "meeting_participants", "meeting_time_slots" }) {
+			Boolean exists = this.jdbcTemplate.queryForObject(
+					"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = ?)", Boolean.class,
+					table);
+			assertThat(exists).as("Bảng %s phải tồn tại", table).isTrue();
+		}
+
+		String descriptionType = this.jdbcTemplate.queryForObject(
+				"SELECT data_type FROM information_schema.columns WHERE table_name = 'meetings' AND column_name = 'description'",
+				String.class);
+		assertThat(descriptionType).isEqualTo("text");
+
+		for (String[] col : new String[][] { { "meetings", "created_at" }, { "meetings", "updated_at" },
+				{ "meeting_time_slots", "start_time" }, { "meeting_time_slots", "end_time" } }) {
+			String dataType = this.jdbcTemplate.queryForObject(
+					"SELECT data_type FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
+					String.class, col[0], col[1]);
+			assertThat(dataType).as("%s.%s phải có kiểu TIMESTAMPTZ", col[0], col[1])
+				.isEqualTo("timestamp with time zone");
+		}
+
+		List<String> indexes = this.jdbcTemplate.queryForList(
+				"SELECT indexname FROM pg_indexes WHERE tablename IN ('meetings', 'meeting_participants')",
+				String.class);
+		assertThat(indexes).contains("idx_meetings_group_status", "idx_meeting_participants_user_id");
+	}
+
+	@Test
+	void enforcesCheckUniqueAndForeignKeyConstraints() {
+		Instant now = Instant.parse("2026-11-28T07:00:00Z");
+		Instant start = now.plus(1, ChronoUnit.HOURS);
+		Instant end = now.plus(2, ChronoUnit.HOURS);
+
+		Meeting meeting1 = this.meetingRepository
+			.saveAndFlush(new Meeting(10L, this.creator.getId(), "Họp 1", null, null, now));
+		Meeting meeting2 = this.meetingRepository
+			.saveAndFlush(new Meeting(10L, this.creator.getId(), "Họp 2", null, null, now));
+
+		MeetingTimeSlot slot1 = this.slotRepository.saveAndFlush(new MeetingTimeSlot(meeting1.getId(), start, end));
+
+		// Trạng thái không hợp lệ bị chk_meetings_status chặn
+		assertThatThrownBy(() -> this.jdbcTemplate.update(
+				"UPDATE meetings SET status = 'CANCELLED' WHERE id = ?", meeting1.getId()))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// Đang VOTING nhưng gán confirmed_slot_id bị chk_meetings_confirmed_slot chặn
+		assertThatThrownBy(() -> this.jdbcTemplate.update(
+				"UPDATE meetings SET confirmed_slot_id = ? WHERE id = ?", slot1.getId(), meeting1.getId()))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// start_time >= end_time bị chk_meeting_time_slots_range chặn
+		assertThatThrownBy(() -> this.jdbcTemplate.update(
+				"INSERT INTO meeting_time_slots (meeting_id, start_time, end_time) VALUES (?, ?, ?)",
+				meeting1.getId(), Timestamp.from(end), Timestamp.from(start)))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// Trùng (meeting_id, start_time, end_time) bị uq_meeting_time_slots_meeting_range chặn
+		assertThatThrownBy(() -> this.slotRepository.saveAndFlush(new MeetingTimeSlot(meeting1.getId(), start, end)))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.cause()
+			.isInstanceOfSatisfying(ConstraintViolationException.class, (ex) -> assertThat(ex.getConstraintName())
+				.isEqualTo(MeetingTimeSlot.UNIQUE_MEETING_RANGE_CONSTRAINT));
+
+		// Chốt meeting2 bằng slot thuộc meeting1 bị fk_meetings_confirmed_slot chặn
+		assertThatThrownBy(() -> this.jdbcTemplate.update(
+				"UPDATE meetings SET status = 'CONFIRMED', confirmed_slot_id = ? WHERE id = ?", slot1.getId(),
+				meeting2.getId()))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// Trùng participant bị uq_meeting_participants_meeting_user chặn
+		this.participantRepository.saveAndFlush(new MeetingParticipant(meeting1.getId(), this.creator.getId()));
+		assertThatThrownBy(() -> this.participantRepository
+			.saveAndFlush(new MeetingParticipant(meeting1.getId(), this.creator.getId())))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.cause()
+			.isInstanceOfSatisfying(ConstraintViolationException.class, (ex) -> assertThat(ex.getConstraintName())
+				.isEqualTo(MeetingParticipant.UNIQUE_MEETING_USER_CONSTRAINT));
+
+		// Chốt meeting1 bằng chính slot1 rồi xóa meeting1: nhờ DEFERRABLE INITIALLY DEFERRED nên cascade sạch
+		this.jdbcTemplate.update("UPDATE meetings SET status = 'CONFIRMED', confirmed_slot_id = ? WHERE id = ?",
+				slot1.getId(), meeting1.getId());
+		this.meetingRepository.deleteById(meeting1.getId());
+		this.meetingRepository.flush();
+
+		assertThat(this.meetingRepository.findById(meeting1.getId())).isEmpty();
+		assertThat(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meeting1.getId())).isEmpty();
+		assertThat(this.participantRepository.findByMeetingId(meeting1.getId())).isEmpty();
+	}
+
+}

@@ -1,0 +1,17 @@
+package com.teamwork.backend.meeting.dto;
+
+import java.time.OffsetDateTime;
+
+import jakarta.validation.constraints.NotNull;
+
+/**
+ * Một khung giờ đề xuất gửi lên khi tạo cuộc họp (#27).
+ */
+public record TimeSlotRequest(
+		@NotNull(message = "Thời gian bắt đầu không được để trống")
+		OffsetDateTime startTime,
+
+		@NotNull(message = "Thời gian kết thúc không được để trống")
+		OffsetDateTime endTime) {
+
+}

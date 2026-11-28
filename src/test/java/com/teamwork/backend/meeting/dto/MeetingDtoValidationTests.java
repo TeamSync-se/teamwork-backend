@@ -1,0 +1,155 @@
+package com.teamwork.backend.meeting.dto;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.IntStream;
+
+import com.teamwork.backend.meeting.MeetingStatus;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class MeetingDtoValidationTests {
+
+	private static LocalValidatorFactoryBean validator;
+
+	private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+
+	private static final TimeSlotRequest VALID_SLOT = new TimeSlotRequest(
+			OffsetDateTime.parse("2026-11-28T09:00:00+07:00"),
+			OffsetDateTime.parse("2026-11-28T10:00:00+07:00"));
+
+	@BeforeAll
+	static void initValidator() {
+		validator = new LocalValidatorFactoryBean();
+		validator.afterPropertiesSet();
+	}
+
+	@AfterAll
+	static void destroyValidator() {
+		validator.close();
+	}
+
+	@Test
+	void createMeetingRequestTrimsFieldsAndConvertsBlankOptionalFieldsToNull() {
+		CreateMeetingRequest request = new CreateMeetingRequest("  Họp sprint 2  ", "   ", "   ", List.of(2L, 3L),
+				List.of(VALID_SLOT));
+
+		assertThat(request.title()).isEqualTo("Họp sprint 2");
+		assertThat(request.description()).isNull();
+		assertThat(request.externalLink()).isNull();
+		assertNoViolations(request);
+	}
+
+	@Test
+	void createMeetingRequestReportsExactFieldPathsForInvalidInputs() {
+		CreateMeetingRequest blankTitle = new CreateMeetingRequest("   ", null, null, null, List.of(VALID_SLOT));
+		assertSingleViolation(blankTitle, "title", "Tiêu đề cuộc họp không được để trống");
+
+		CreateMeetingRequest longTitle = new CreateMeetingRequest("a".repeat(201), null, null, null,
+				List.of(VALID_SLOT));
+		assertSingleViolation(longTitle, "title", "Tiêu đề cuộc họp tối đa 200 ký tự");
+
+		CreateMeetingRequest longDescription = new CreateMeetingRequest("Họp", "a".repeat(2001), null, null,
+				List.of(VALID_SLOT));
+		assertSingleViolation(longDescription, "description", "Mô tả cuộc họp tối đa 2000 ký tự");
+
+		CreateMeetingRequest nullParticipant = new CreateMeetingRequest("Họp", null, null, Arrays.asList(2L, null),
+				List.of(VALID_SLOT));
+		assertSingleViolation(nullParticipant, "invitedUserIds[1]", "ID thành viên được mời không được để trống");
+
+		CreateMeetingRequest emptySlots = new CreateMeetingRequest("Họp", null, null, null, List.of());
+		assertSingleViolation(emptySlots, "timeSlots", "Phải đề xuất ít nhất 1 khung giờ họp");
+
+		List<TimeSlotRequest> twentyOneSlots = IntStream.range(0, 21).mapToObj((i) -> VALID_SLOT).toList();
+		CreateMeetingRequest tooManySlots = new CreateMeetingRequest("Họp", null, null, null, twentyOneSlots);
+		assertSingleViolation(tooManySlots, "timeSlots", "Tối đa 20 khung giờ đề xuất");
+
+		CreateMeetingRequest nullSlotElement = new CreateMeetingRequest("Họp", null, null, null,
+				Arrays.asList((TimeSlotRequest) null));
+		assertSingleViolation(nullSlotElement, "timeSlots[0]", "Khung giờ đề xuất không được để trống");
+
+		CreateMeetingRequest missingStartTime = new CreateMeetingRequest("Họp", null, null, null,
+				List.of(new TimeSlotRequest(null, OffsetDateTime.parse("2026-11-28T10:00:00Z"))));
+		assertSingleViolation(missingStartTime, "timeSlots[0].startTime", "Thời gian bắt đầu không được để trống");
+
+		CreateMeetingRequest missingEndTime = new CreateMeetingRequest("Họp", null, null, null,
+				List.of(new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T09:00:00Z"), null)));
+		assertSingleViolation(missingEndTime, "timeSlots[0].endTime", "Thời gian kết thúc không được để trống");
+	}
+
+	@Test
+	void externalLinkValidatorAcceptsValidHttpUrlsAndRejectsInvalidOnesWithSingleMessage() {
+		CreateMeetingRequest validHttps = new CreateMeetingRequest("Họp", null, "  https://meet.google.com/abc-xyz  ",
+				null, List.of(VALID_SLOT));
+		assertThat(validHttps.externalLink()).isEqualTo("https://meet.google.com/abc-xyz");
+		assertNoViolations(validHttps);
+
+		CreateMeetingRequest validHttp = new CreateMeetingRequest("Họp", null, "http://localhost:8080/room", null,
+				List.of(VALID_SLOT));
+		assertNoViolations(validHttp);
+
+		CreateMeetingRequest tooLong = new CreateMeetingRequest("Họp", null, "https://example.com/" + "a".repeat(490),
+				null, List.of(VALID_SLOT));
+		assertSingleViolation(tooLong, "externalLink", "Liên kết họp trực tuyến tối đa 500 ký tự");
+
+		for (String badUrl : List.of("ftp://example.com", "javascript:alert(1)", "https://", "meet.google.com/abc",
+				"https://example.com/room 1")) {
+			CreateMeetingRequest invalid = new CreateMeetingRequest("Họp", null, badUrl, null, List.of(VALID_SLOT));
+			assertSingleViolation(invalid, "externalLink",
+					"Liên kết họp trực tuyến phải là URL bắt đầu bằng http:// hoặc https://");
+		}
+	}
+
+	@Test
+	void jsonSerializationPreservesIsInvitedAndNullFieldsAndRequiresOffsetInTimeSlot() {
+		Instant now = Instant.parse("2026-11-26T07:00:00Z");
+		MeetingDetailResponse detail = new MeetingDetailResponse(10L, 3L, "Họp", null, null, MeetingStatus.VOTING, null,
+				null, null, new MeetingUserSummaryResponse(1L, "Nguyễn Minh Tuấn"), true, 1,
+				List.of(new MeetingUserSummaryResponse(1L, "Nguyễn Minh Tuấn")),
+				List.of(new TimeSlotResponse(101L, now, now.plusSeconds(3600))), now, now);
+
+		JsonNode detailTree = JSON_MAPPER.readTree(JSON_MAPPER.writeValueAsString(detail));
+		assertThat(detailTree.size()).isEqualTo(16);
+		assertThat(detailTree.has("isInvited")).isTrue();
+		assertThat(detailTree.has("invited")).isFalse();
+		assertThat(detailTree.has("confirmedSlotId")).isTrue();
+		assertThat(detailTree.get("confirmedSlotId").isNull()).isTrue();
+
+		TimeSlotRequest parsed = JSON_MAPPER.readValue(
+				"{\"startTime\":\"2026-11-28T09:00:00+07:00\",\"endTime\":\"2026-11-28T03:00:00Z\"}",
+				TimeSlotRequest.class);
+		assertThat(parsed.startTime().toInstant()).isEqualTo(Instant.parse("2026-11-28T02:00:00Z"));
+		assertThatThrownBy(() -> JSON_MAPPER.readValue(
+				"{\"startTime\":\"2026-11-28T09:00:00\",\"endTime\":\"2026-11-28T10:00:00\"}",
+				TimeSlotRequest.class))
+			.isInstanceOf(RuntimeException.class);
+	}
+
+	private static <T> void assertNoViolations(T target) {
+		BeanPropertyBindingResult errors = new BeanPropertyBindingResult(target, target.getClass().getSimpleName());
+		validator.validate(target, errors);
+		assertThat(errors.getAllErrors()).isEmpty();
+	}
+
+	private static <T> void assertSingleViolation(T target, String expectedField, String expectedMessage) {
+		BeanPropertyBindingResult errors = new BeanPropertyBindingResult(target, target.getClass().getSimpleName());
+		validator.validate(target, errors);
+		assertThat(errors.getAllErrors()).hasSize(1);
+		assertThat(errors.getFieldErrors()).hasSize(1);
+		FieldError fieldError = errors.getFieldErrors().getFirst();
+		assertThat(fieldError.getField()).isEqualTo(expectedField);
+		assertThat(fieldError.getDefaultMessage()).isEqualTo(expectedMessage);
+	}
+
+}
