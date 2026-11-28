@@ -213,6 +213,7 @@ class MeetingControllerTests {
 		assertThat(storedStart).isEqualTo("2026-11-28T02:00:00Z");
 
 		assertThat(this.notifications.invitedEvents()).hasSize(1);
+		assertThat(this.notifications.invitedEvents().getFirst().creatorFullName()).isEqualTo("Nguyễn Minh Tuấn");
 		assertThat(this.notifications.invitedEvents().getFirst().recipientUserIds())
 			.containsExactlyInAnyOrder(this.memberAn.getId(), this.memberBinh.getId());
 	}
@@ -504,6 +505,64 @@ class MeetingControllerTests {
 			.andExpect(status().isNotFound())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+		assertNoMeetingPersisted();
+	}
+
+	@Test
+	void enforcesErrorCheckOrderWhenMultipleErrorsCoexist() throws Exception {
+		// 1. Chưa đăng nhập + groupId không phải số + JSON hỏng -> ưu tiên 401 UNAUTHORIZED
+		this.mockMvc.perform(post("/api/groups/abc/meetings")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{khong-phai-json"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+		// 2. Người ngoài nhóm gửi body vi phạm @Valid -> ưu tiên 400 VALIDATION_ERROR trước 404
+		String invalidValidationBody = """
+				{
+				  "title": "   ",
+				  "timeSlots": [
+				    { "startTime": "2026-11-28T02:00:00Z", "endTime": "2026-11-28T03:00:00Z" }
+				  ]
+				}
+				""";
+		this.mockMvc.perform(postMeetings(3L, this.outsider, invalidValidationBody))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.errors[0].field").value("title"));
+
+		// 3. Người ngoài nhóm gửi khung giờ quá khứ -> ưu tiên 404 NOT_FOUND trước 400 INVALID_TIME_SLOT
+		String pastSlotBody = """
+				{
+				  "title": "Họp",
+				  "timeSlots": [
+				    { "startTime": "2026-11-26T06:00:00Z", "endTime": "2026-11-26T07:00:00Z" }
+				  ]
+				}
+				""";
+		this.mockMvc.perform(postMeetings(3L, this.outsider, pastSlotBody))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+		// 4. Thành viên nhóm gửi đồng thời khung giờ quá khứ và mời người ngoài nhóm -> 400 INVALID_TIME_SLOT
+		// trước 400 INVALID_PARTICIPANT
+		String pastSlotAndOutsiderBody = """
+				{
+				  "title": "Họp",
+				  "invitedUserIds": [%d],
+				  "timeSlots": [
+				    { "startTime": "2026-11-26T06:00:00Z", "endTime": "2026-11-26T07:00:00Z" }
+				  ]
+				}
+				""".formatted(this.outsider.getId());
+		this.mockMvc.perform(postMeetings(3L, this.leader, pastSlotAndOutsiderBody))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("INVALID_TIME_SLOT"));
 
 		assertNoMeetingPersisted();
 	}

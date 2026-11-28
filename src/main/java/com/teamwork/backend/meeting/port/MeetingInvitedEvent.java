@@ -10,6 +10,7 @@ public record MeetingInvitedEvent(
 		Long groupId,
 		String title,
 		Long creatorId,
+		String creatorFullName,
 		Set<Long> recipientUserIds) {
 
 }

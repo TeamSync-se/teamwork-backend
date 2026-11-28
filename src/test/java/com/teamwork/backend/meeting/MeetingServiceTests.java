@@ -141,6 +141,7 @@ class MeetingServiceTests {
 
 		ArgumentCaptor<MeetingInvitedEvent> eventCaptor = ArgumentCaptor.forClass(MeetingInvitedEvent.class);
 		verify(this.eventPublisher).publishEvent(eventCaptor.capture());
+		assertThat(eventCaptor.getValue().creatorFullName()).isEqualTo("Nguyễn Văn An");
 		assertThat(eventCaptor.getValue().recipientUserIds()).containsExactlyInAnyOrder(2L, 3L);
 		assertThat(eventCaptor.getValue().recipientUserIds()).doesNotContain(1L);
 	}
@@ -214,7 +215,7 @@ class MeetingServiceTests {
 		doThrow(new IllegalStateException("Lỗi thông báo")).when(port).notifyMeetingInvited(any());
 		MeetingNotificationEventListener listener = new MeetingNotificationEventListener(port);
 
-		listener.onMeetingInvited(new MeetingInvitedEvent(MEETING_ID, GROUP_ID, "Họp", 1L, Set.of(2L)));
+		listener.onMeetingInvited(new MeetingInvitedEvent(MEETING_ID, GROUP_ID, "Họp", 1L, "Nguyễn Văn An", Set.of(2L)));
 
 		verify(port).notifyMeetingInvited(any());
 	}

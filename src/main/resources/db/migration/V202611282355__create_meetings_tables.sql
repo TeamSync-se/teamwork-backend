@@ -1,5 +1,6 @@
 -- Phân hệ 4: Tạo cuộc họp và đề xuất khung giờ (#27, FR-17, FR-18, UC13).
--- Lưu ý: Khóa ngoại từ meetings.group_id tới work_groups(id) sẽ được gắn ngay khi issue #11 merge vào main.
+-- Lưu ý: Khóa ngoại REFERENCES work_groups (id) ON DELETE CASCADE sẽ được gắn vào meetings.group_id ngay khi
+-- issue #11 (V202611282300__create_work_groups.sql) merge vào main.
 
 CREATE TABLE meetings (
     id                BIGSERIAL    PRIMARY KEY,

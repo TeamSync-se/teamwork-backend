@@ -100,13 +100,14 @@ public class MeetingService {
 			.toList());
 
 		Map<Long, User> usersById = loadUsersById(participantIds);
+		MeetingUserSummaryResponse creator = toUserSummary(usersById, currentUserId);
 
 		Set<Long> recipients = participantIds.stream()
 			.filter((id) -> !id.equals(currentUserId))
 			.collect(Collectors.toUnmodifiableSet());
 		if (!recipients.isEmpty()) {
 			this.eventPublisher.publishEvent(new MeetingInvitedEvent(meeting.getId(), groupId, meeting.getTitle(),
-					currentUserId, recipients));
+					creator.id(), creator.fullName(), recipients));
 		}
 
 		return buildDetailResponse(meeting, currentUserId, participantIds, orderedSlots, usersById);
