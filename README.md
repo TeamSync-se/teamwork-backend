@@ -37,6 +37,21 @@ Nhà cung cấp và model AI nhóm chọn được ghi tại `.env.example` (`AI
 
 Mặc định backend chỉ cho trang ở `http://localhost:3000` gọi API từ trình duyệt (CORS). Frontend chạy ở địa chỉ khác thì đặt biến môi trường `CORS_ALLOWED_ORIGINS` trước khi chạy backend, nhiều địa chỉ cách nhau bằng dấu phẩy, ví dụ `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001`.
 
+### Chạy trọn gói bằng Docker Compose
+
+Mặc định `docker compose up -d` chỉ bật PostgreSQL để phục vụ phát triển hằng ngày; service `backend` nằm trong profile `backend` nên không tự chạy cùng.
+
+Khi muốn chạy cả PostgreSQL và backend trong container (không cần cài JDK 21 trên máy), hãy đảm bảo đã đặt `JWT_SECRET` (ít nhất 32 byte) trong file `.env` ở thư mục gốc hoặc biến môi trường của terminal (xem bước 2 ở trên), rồi chạy **một lệnh**:
+
+```bash
+docker compose --profile backend up -d --build --wait
+```
+
+Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi động backend và đợi tới khi API kiểm tra sức khỏe phản hồi tốt (`healthy`).
+
+- Kiểm tra: mở http://localhost:8080/api/health (hoặc `curl http://localhost:8080/api/health`), thấy `{"status":"UP"}` là cả PostgreSQL và backend đã chạy.
+- Dừng các container: `docker compose --profile backend down` (không thêm `-v` để giữ dữ liệu CSDL).
+
 ## Chạy test
 - Lệnh: `.\mvnw test` (Windows) hoặc `./mvnw test`.
 - **Cần Docker Desktop đang chạy.** Testcontainers tự bật một PostgreSQL 17 tạm cho mỗi lần chạy test và xóa nó khi xong, nên không cần `docker compose up`.
