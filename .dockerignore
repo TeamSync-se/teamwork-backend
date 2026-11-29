@@ -1,0 +1,27 @@
+# Thư mục build và tệp sinh ra
+target/
+*.log
+hs_err_pid*
+replay_pid*
+
+# Quản lý phiên bản và cấu hình công cụ / IDE
+.git/
+.gitignore
+.gitattributes
+.github/
+.claude/
+.vscode/
+.idea/
+
+# Biến môi trường và khóa bí mật (NFR-04)
+.env
+.env.*
+
+# Tài liệu và tệp Docker (không cần trong ngữ cảnh build image)
+Dockerfile
+compose.yaml
+README.md
+HELP.md
+AGENTS.md
+CLAUDE.md
+docs/

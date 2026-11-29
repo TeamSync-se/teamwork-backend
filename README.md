@@ -10,26 +10,14 @@ Backend for Online Team Collaboration System – Software Engineering Project
 - JDK 21
 - Docker Desktop
 
-## Chạy dự án
-1. Bật CSDL: `docker compose up -d`
-2. Đặt `JWT_SECRET`, là khóa ký token đăng nhập: một chuỗi ngẫu nhiên dài ít nhất 32 byte, mỗi người tự tạo trên máy mình và không commit. Thiếu biến này thì backend báo lỗi và không khởi động.
-   - Tạo khóa ngẫu nhiên 48 byte:
-     - Windows (PowerShell): `$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
-     - macOS, Linux, Git Bash: `openssl rand -base64 48`
-   - Ghi khóa vừa tạo vào file `.env` ở thư mục gốc dự án, một dòng dạng `JWT_SECRET=<khóa>`. Backend tự đọc file này khi khởi động; xem mục "Biến môi trường và file `.env`" bên dưới.
-
-   Đổi khóa thì mọi token đã phát hành hết hiệu lực, người dùng phải đăng nhập lại.
-3. Chạy backend: `.\mvnw spring-boot:run` (Windows) hoặc `./mvnw spring-boot:run`
-4. Backend chạy ở http://localhost:8080. Flyway tự tạo bảng khi khởi động.
-5. Kiểm tra: mở http://localhost:8080/api/health, thấy `{"status":"UP"}` là backend đã chạy.
-
-Mặc định backend chỉ cho trang ở `http://localhost:3000` gọi API từ trình duyệt (CORS). Frontend chạy ở địa chỉ khác thì đặt biến môi trường `CORS_ALLOWED_ORIGINS` trước khi chạy backend, nhiều địa chỉ cách nhau bằng dấu phẩy, ví dụ `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001`.
-
 ## Biến môi trường và file `.env`
 
 Khóa dịch vụ và cấu hình riêng của từng máy không ghi vào code hay `application.properties`; file này chỉ tham chiếu tên biến, ví dụ `${R2_BUCKET:}`.
 
-- **Khi dev:** tạo file `.env` ở thư mục gốc dự án, mỗi dòng một biến dạng `TEN_BIEN=gia_tri`. Backend tự đọc file này khi khởi động, không cần đặt biến trong terminal. `.env` đã nằm trong `.gitignore`, không commit file này.
+- **Khi dev:** backend tự đọc file `.env` ở thư mục gốc dự án khi khởi động, không cần đặt biến trong terminal. Chuẩn bị file này:
+  1. Copy file mẫu: `cp .env.example .env`. File `.env.example` liệt kê đủ các biến, có chú thích từng biến.
+  2. Mở `.env` và điền giá trị thật: khóa dịch vụ ngoài nhận qua kênh nội bộ nhóm; `JWT_SECRET` tự tạo theo bước 2 của mục "Chạy dự án".
+  3. **Không commit file `.env`**: file này đã nằm trong `.gitignore`.
 - **Khi triển khai:** đặt biến môi trường của hệ thống. Biến hệ thống được ưu tiên hơn giá trị trong `.env`.
 
 Lưu ý khi viết `.env`:
@@ -49,6 +37,38 @@ Lưu ý khi viết `.env`:
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
 
 Biến bắt buộc mà thiếu, hoặc biến có giá trị sai, thì backend dừng ngay khi khởi động và ghi tên biến vào log; thông báo lỗi không chứa giá trị của khóa.
+
+Nhà cung cấp và model AI nhóm chọn được ghi tại `.env.example` (`AI_MODEL`) và issue #2; khi đổi model cần cập nhật đồng bộ `.env` chia sẻ nội bộ của nhóm.
+
+## Chạy dự án
+1. Bật CSDL: `docker compose up -d`
+2. Đặt `JWT_SECRET`, là khóa ký token đăng nhập: một chuỗi ngẫu nhiên dài ít nhất 32 byte, mỗi người tự tạo trên máy mình và không commit. Thiếu biến này thì backend báo lỗi và không khởi động.
+   - Tạo khóa ngẫu nhiên 48 byte:
+     - Windows (PowerShell): `$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
+     - macOS, Linux, Git Bash: `openssl rand -base64 48`
+   - Ghi khóa vừa tạo vào file `.env` ở thư mục gốc dự án, một dòng dạng `JWT_SECRET=<khóa>`. Backend tự đọc file này khi khởi động; xem mục "Biến môi trường và file `.env`" bên trên.
+
+   Đổi khóa thì mọi token đã phát hành hết hiệu lực, người dùng phải đăng nhập lại.
+3. Chạy backend: `.\mvnw spring-boot:run` (Windows) hoặc `./mvnw spring-boot:run`
+4. Backend chạy ở http://localhost:8080. Flyway tự tạo bảng khi khởi động.
+5. Kiểm tra: mở http://localhost:8080/api/health, thấy `{"status":"UP"}` là backend đã chạy.
+
+Mặc định backend chỉ cho trang ở `http://localhost:3000` gọi API từ trình duyệt (CORS). Frontend chạy ở địa chỉ khác thì đặt biến môi trường `CORS_ALLOWED_ORIGINS` trước khi chạy backend, nhiều địa chỉ cách nhau bằng dấu phẩy, ví dụ `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001`.
+
+### Chạy trọn gói bằng Docker Compose
+
+Mặc định `docker compose up -d` chỉ bật PostgreSQL để phục vụ phát triển hằng ngày; service `backend` nằm trong profile `backend` nên không tự chạy cùng.
+
+Khi muốn chạy cả PostgreSQL và backend trong container (không cần cài JDK 21 trên máy), hãy đảm bảo đã đặt `JWT_SECRET` (ít nhất 32 byte) trong file `.env` ở thư mục gốc hoặc biến môi trường của terminal (xem bước 2 ở trên), rồi chạy **một lệnh**:
+
+```bash
+docker compose --profile backend up -d --build --wait
+```
+
+Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi động backend và đợi tới khi API kiểm tra sức khỏe phản hồi tốt (`healthy`).
+
+- Kiểm tra: mở http://localhost:8080/api/health (hoặc `curl http://localhost:8080/api/health`), thấy `{"status":"UP"}` là cả PostgreSQL và backend đã chạy.
+- Dừng các container: `docker compose --profile backend down` (không thêm `-v` để giữ dữ liệu CSDL).
 
 ## Chạy test
 - Lệnh: `.\mvnw test` (Windows) hoặc `./mvnw test`.
