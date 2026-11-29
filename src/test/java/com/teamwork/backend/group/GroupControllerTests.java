@@ -281,6 +281,21 @@ class GroupControllerTests {
 			.andExpect(jsonPath("$.detail").value("Không tìm thấy nhóm"));
 	}
 
+	/** Truy cập chéo nhóm (issue #12): Trưởng nhóm của nhóm này không xem được nhóm khác, và ngược lại. */
+	@Test
+	void memberOfOneGroupCannotReadAnotherGroup() throws Exception {
+		long groupOfA = createGroupVia(this.userA, "Nhóm của A");
+		long groupOfB = createGroupVia(this.userB, "Nhóm của B");
+
+		this.mockMvc.perform(get(GROUPS_PATH + "/" + groupOfB).header(AUTHORIZATION, bearerTokenOf(this.userA)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"))
+			.andExpect(jsonPath("$.detail").value("Không tìm thấy nhóm"));
+		this.mockMvc.perform(get(GROUPS_PATH + "/" + groupOfA).header(AUTHORIZATION, bearerTokenOf(this.userB)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+	}
+
 	@Test
 	void nonNumericGroupIdReturns400() throws Exception {
 		this.mockMvc.perform(get(GROUPS_PATH + "/abc").header(AUTHORIZATION, bearerTokenOf(this.userA)))
