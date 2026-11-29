@@ -7,12 +7,18 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.TimeZone;
 
 import com.teamwork.backend.TestcontainersConfiguration;
+import com.teamwork.backend.group.GroupMemberRepository;
+import com.teamwork.backend.group.WorkGroup;
+import com.teamwork.backend.group.WorkGroupRepository;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +34,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @Import(TestcontainersConfiguration.class)
 class MeetingMigrationTests {
 
+	private static final TimeZone TEST_TIME_ZONE = TimeZone.getTimeZone("Asia/Ho_Chi_Minh");
+
+	private static TimeZone originalTimeZone;
+
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
 
@@ -41,23 +51,46 @@ class MeetingMigrationTests {
 	private MeetingParticipantRepository participantRepository;
 
 	@Autowired
+	private WorkGroupRepository workGroupRepository;
+
+	@Autowired
+	private GroupMemberRepository groupMemberRepository;
+
+	@Autowired
 	private UserRepository userRepository;
 
 	private User creator;
 
+	private WorkGroup group;
+
+	@BeforeAll
+	static void useNonUtcTimeZone() {
+		originalTimeZone = TimeZone.getDefault();
+		TimeZone.setDefault(TEST_TIME_ZONE);
+	}
+
+	@AfterAll
+	static void restoreTimeZone() {
+		TimeZone.setDefault(originalTimeZone);
+	}
+
 	@BeforeEach
 	void setUpUsers() {
-		this.participantRepository.deleteAll();
-		this.meetingRepository.deleteAll();
-		this.userRepository.deleteAll();
+		deleteAllData();
 		this.creator = this.userRepository.saveAndFlush(new User("Nguyễn Văn A", "a@example.com", "$2a$10$hash"));
+		this.group = this.workGroupRepository.saveAndFlush(new WorkGroup("Nhóm kiểm thử", null));
 	}
 
 	@AfterEach
 	void cleanUp() {
-		this.participantRepository.deleteAll();
-		this.meetingRepository.deleteAll();
-		this.userRepository.deleteAll();
+		deleteAllData();
+	}
+
+	private void deleteAllData() {
+		this.meetingRepository.deleteAllInBatch();
+		this.groupMemberRepository.deleteAllInBatch();
+		this.workGroupRepository.deleteAllInBatch();
+		this.userRepository.deleteAllInBatch();
 	}
 
 	@Test
@@ -96,9 +129,14 @@ class MeetingMigrationTests {
 		Instant end = now.plus(2, ChronoUnit.HOURS);
 
 		Meeting meeting1 = this.meetingRepository
-			.saveAndFlush(new Meeting(10L, this.creator.getId(), "Họp 1", null, null, now));
+			.saveAndFlush(new Meeting(this.group.getId(), this.creator.getId(), "Họp 1", null, null, now));
 		Meeting meeting2 = this.meetingRepository
-			.saveAndFlush(new Meeting(10L, this.creator.getId(), "Họp 2", null, null, now));
+			.saveAndFlush(new Meeting(this.group.getId(), this.creator.getId(), "Họp 2", null, null, now));
+
+		// Tạo cuộc họp với group_id không tồn tại bị khóa ngoại tới work_groups chặn
+		assertThatThrownBy(() -> this.meetingRepository.saveAndFlush(
+				new Meeting(this.group.getId() + 9999L, this.creator.getId(), "Họp lỗi FK", null, null, now)))
+			.isInstanceOf(DataIntegrityViolationException.class);
 
 		MeetingTimeSlot slot1 = this.slotRepository.saveAndFlush(new MeetingTimeSlot(meeting1.getId(), start, end));
 
@@ -149,6 +187,25 @@ class MeetingMigrationTests {
 		assertThat(this.meetingRepository.findById(meeting1.getId())).isEmpty();
 		assertThat(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meeting1.getId())).isEmpty();
 		assertThat(this.participantRepository.findByMeetingId(meeting1.getId())).isEmpty();
+
+		// Xóa nhóm có cuộc họp CONFIRMED phải cascade sạch meetings, meeting_time_slots và meeting_participants
+		WorkGroup groupToDelete = this.workGroupRepository.saveAndFlush(new WorkGroup("Nhóm xóa cascade", null));
+		Meeting cascadedMeeting = this.meetingRepository
+			.saveAndFlush(new Meeting(groupToDelete.getId(), this.creator.getId(), "Họp cascade", null, null, now));
+		MeetingTimeSlot cascadedSlot = this.slotRepository
+			.saveAndFlush(new MeetingTimeSlot(cascadedMeeting.getId(), start, end));
+		this.participantRepository
+			.saveAndFlush(new MeetingParticipant(cascadedMeeting.getId(), this.creator.getId()));
+		this.jdbcTemplate.update("UPDATE meetings SET status = 'CONFIRMED', confirmed_slot_id = ? WHERE id = ?",
+				cascadedSlot.getId(), cascadedMeeting.getId());
+
+		this.workGroupRepository.deleteById(groupToDelete.getId());
+		this.workGroupRepository.flush();
+
+		assertThat(this.meetingRepository.findById(cascadedMeeting.getId())).isEmpty();
+		assertThat(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(cascadedMeeting.getId()))
+			.isEmpty();
+		assertThat(this.participantRepository.findByMeetingId(cascadedMeeting.getId())).isEmpty();
 	}
 
 }

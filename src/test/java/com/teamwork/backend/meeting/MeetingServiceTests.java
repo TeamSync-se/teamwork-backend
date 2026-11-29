@@ -19,14 +19,15 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.teamwork.backend.common.access.GroupAccessService;
+import com.teamwork.backend.common.access.GroupMembership;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
-import com.teamwork.backend.meeting.port.GroupMemberAccess;
-import com.teamwork.backend.meeting.port.MeetingGroupAccessPort;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.meeting.port.MeetingNotificationEventListener;
 import com.teamwork.backend.meeting.port.MeetingNotificationPort;
@@ -65,7 +66,7 @@ class MeetingServiceTests {
 	private UserRepository userRepository;
 
 	@Mock
-	private MeetingGroupAccessPort groupAccessPort;
+	private GroupAccessService groupAccessService;
 
 	@Mock
 	private ApplicationEventPublisher eventPublisher;
@@ -81,7 +82,7 @@ class MeetingServiceTests {
 	@BeforeEach
 	void setUp() {
 		this.meetingService = new MeetingService(this.meetingRepository, this.slotRepository,
-				this.participantRepository, this.userRepository, this.groupAccessPort, this.eventPublisher,
+				this.participantRepository, this.userRepository, this.groupAccessService, this.eventPublisher,
 				FIXED_CLOCK);
 		this.user1 = userWithId(1L, "Nguyễn Văn An");
 		this.user2 = userWithId(2L, "Hoàng Văn Dũng");
@@ -91,7 +92,7 @@ class MeetingServiceTests {
 	@Test
 	void nonGroupMemberReceives404() {
 		BusinessException notFound = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
-		given(this.groupAccessPort.requireMember(GROUP_ID, 99L)).willThrow(notFound);
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFound);
 
 		CreateMeetingRequest createRequest = new CreateMeetingRequest("Họp", null, null, null,
 				List.of(new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T09:00:00+07:00"),
@@ -104,9 +105,9 @@ class MeetingServiceTests {
 
 	@Test
 	void createMeetingNormalizesUtcDeduplicatesParticipantsAddsCreatorAndPublishesEventExcludingCreator() {
-		given(this.groupAccessPort.requireMember(GROUP_ID, 1L))
-			.willReturn(new GroupMemberAccess(GROUP_ID, 1L, false));
-		given(this.groupAccessPort.filterActiveMemberIds(GROUP_ID, Set.of(2L, 3L))).willReturn(Set.of(2L, 3L));
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.MEMBER));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(2L, 3L))).willReturn(Set.of(2L, 3L));
 		given(this.meetingRepository.save(any(Meeting.class))).willAnswer((inv) -> {
 			Meeting m = inv.getArgument(0);
 			ReflectionTestUtils.setField(m, "id", MEETING_ID);
@@ -148,7 +149,8 @@ class MeetingServiceTests {
 
 	@Test
 	void createMeetingOnlyCreatorDoesNotPublishInviteEvent() {
-		given(this.groupAccessPort.requireMember(GROUP_ID, 1L)).willReturn(new GroupMemberAccess(GROUP_ID, 1L, true));
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
 		given(this.meetingRepository.save(any(Meeting.class))).willAnswer((inv) -> {
 			Meeting m = inv.getArgument(0);
 			ReflectionTestUtils.setField(m, "id", MEETING_ID);
@@ -173,7 +175,8 @@ class MeetingServiceTests {
 
 	@Test
 	void createMeetingRejectsInvalidTimeSlotsAndNonMemberInvitees() {
-		given(this.groupAccessPort.requireMember(GROUP_ID, 1L)).willReturn(new GroupMemberAccess(GROUP_ID, 1L, true));
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
 
 		CreateMeetingRequest equalEnd = new CreateMeetingRequest("Họp", null, null, null,
 				List.of(new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T09:00:00Z"),
@@ -199,7 +202,7 @@ class MeetingServiceTests {
 			.isInstanceOfSatisfying(BusinessException.class,
 					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.INVALID_TIME_SLOT));
 
-		given(this.groupAccessPort.filterActiveMemberIds(GROUP_ID, Set.of(2L, 999L))).willReturn(Set.of(2L));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(2L, 999L))).willReturn(Set.of(2L));
 		CreateMeetingRequest outsiderInvite = new CreateMeetingRequest("Họp", null, null, List.of(2L, 999L),
 				List.of(new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T09:00:00+07:00"),
 						OffsetDateTime.parse("2026-11-28T10:00:00+07:00"))));
@@ -218,6 +221,40 @@ class MeetingServiceTests {
 		listener.onMeetingInvited(new MeetingInvitedEvent(MEETING_ID, GROUP_ID, "Họp", 1L, "Nguyễn Văn An", Set.of(2L)));
 
 		verify(port).notifyMeetingInvited(any());
+	}
+
+	@Test
+	void sortsSameNameParticipantsByIdAndSameStartTimeSlotsByEndTime() {
+		User sameNameOlder = userWithId(2L, "Lê Hoàng An");
+		User sameNameNewer = userWithId(5L, "Lê Hoàng An");
+		given(this.groupAccessService.requireMember(GROUP_ID, 5L))
+			.willReturn(new GroupMembership(GROUP_ID, 5L, GroupRole.LEADER));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(2L))).willReturn(Set.of(2L));
+		given(this.meetingRepository.save(any(Meeting.class))).willAnswer((inv) -> {
+			Meeting m = inv.getArgument(0);
+			ReflectionTestUtils.setField(m, "id", MEETING_ID);
+			return m;
+		});
+		AtomicLong slotSeq = new AtomicLong(100L);
+		given(this.slotRepository.saveAll(anyList())).willAnswer((inv) -> {
+			List<MeetingTimeSlot> list = inv.getArgument(0);
+			list.forEach((s) -> ReflectionTestUtils.setField(s, "id", slotSeq.incrementAndGet()));
+			return list;
+		});
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(sameNameNewer, sameNameOlder));
+
+		CreateMeetingRequest request = new CreateMeetingRequest("Họp tie-breaker", null, null, List.of(2L),
+				List.of(
+						new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T02:00:00Z"),
+								OffsetDateTime.parse("2026-11-28T04:00:00Z")),
+						new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T02:00:00Z"),
+								OffsetDateTime.parse("2026-11-28T03:00:00Z"))));
+
+		MeetingDetailResponse response = this.meetingService.createMeeting(GROUP_ID, 5L, request);
+
+		assertThat(response.participants()).extracting(MeetingUserSummaryResponse::id).containsExactly(2L, 5L);
+		assertThat(response.timeSlots()).extracting((s) -> s.endTime().toString())
+			.containsExactly("2026-11-28T03:00:00Z", "2026-11-28T04:00:00Z");
 	}
 
 	private static User userWithId(Long id, String fullName) {

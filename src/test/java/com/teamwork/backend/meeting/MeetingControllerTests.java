@@ -19,12 +19,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.TimeZone;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -33,10 +29,11 @@ import java.util.stream.Stream;
 import com.jayway.jsonpath.JsonPath;
 import com.teamwork.backend.TestcontainersConfiguration;
 import com.teamwork.backend.auth.JwtTokenService;
-import com.teamwork.backend.common.error.BusinessException;
-import com.teamwork.backend.common.error.CommonErrorCode;
-import com.teamwork.backend.meeting.port.GroupMemberAccess;
-import com.teamwork.backend.meeting.port.MeetingGroupAccessPort;
+import com.teamwork.backend.group.GroupMember;
+import com.teamwork.backend.group.GroupMemberRepository;
+import com.teamwork.backend.group.GroupRole;
+import com.teamwork.backend.group.WorkGroup;
+import com.teamwork.backend.group.WorkGroupRepository;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.meeting.port.MeetingNotificationPort;
 import com.teamwork.backend.user.User;
@@ -109,7 +106,10 @@ class MeetingControllerTests {
 	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
-	private InMemoryGroupAccessAdapter groupAccess;
+	private WorkGroupRepository workGroupRepository;
+
+	@Autowired
+	private GroupMemberRepository groupMemberRepository;
 
 	@Autowired
 	private RecordingNotificationAdapter notifications;
@@ -120,7 +120,13 @@ class MeetingControllerTests {
 
 	private User memberBinh;
 
+	private User leaderB;
+
 	private User outsider;
+
+	private long groupAId;
+
+	private long groupBId;
 
 	@BeforeAll
 	static void useNonUtcTimeZone() {
@@ -136,27 +142,36 @@ class MeetingControllerTests {
 	@BeforeEach
 	void setUp() {
 		reset(this.participantRepository);
-		this.participantRepository.deleteAll();
-		this.meetingRepository.deleteAll();
-		this.userRepository.deleteAll();
-		this.groupAccess.reset();
+		deleteAllData();
 		this.notifications.reset();
 
 		this.leader = this.userRepository.saveAndFlush(new User("Nguyễn Minh Tuấn", "tuan@example.com", "$2a$10$hash"));
 		this.memberAn = this.userRepository.saveAndFlush(new User("Lê Hoàng An", "an@example.com", "$2a$10$hash"));
 		this.memberBinh = this.userRepository.saveAndFlush(new User("Trần Thái Bình", "binh@example.com", "$2a$10$hash"));
+		this.leaderB = this.userRepository.saveAndFlush(new User("Phạm Văn Dũng", "dung@example.com", "$2a$10$hash"));
 		this.outsider = this.userRepository.saveAndFlush(new User("Người Ngoài Nhóm", "ngoai@example.com", "$2a$10$hash"));
 
-		this.groupAccess.setGroupMembers(3L, Map.of(this.leader.getId(), true, this.memberAn.getId(), false,
-				this.memberBinh.getId(), false));
+		WorkGroup groupA = this.workGroupRepository.saveAndFlush(new WorkGroup("Nhóm A", "Nhóm chính"));
+		WorkGroup groupB = this.workGroupRepository.saveAndFlush(new WorkGroup("Nhóm B", "Nhóm khác"));
+		this.groupMemberRepository.saveAndFlush(new GroupMember(groupA, this.leader, GroupRole.LEADER));
+		this.groupMemberRepository.saveAndFlush(new GroupMember(groupA, this.memberAn, GroupRole.MEMBER));
+		this.groupMemberRepository.saveAndFlush(new GroupMember(groupA, this.memberBinh, GroupRole.MEMBER));
+		this.groupMemberRepository.saveAndFlush(new GroupMember(groupB, this.leaderB, GroupRole.LEADER));
+		this.groupAId = groupA.getId();
+		this.groupBId = groupB.getId();
 	}
 
 	@AfterEach
 	void cleanUp() {
 		reset(this.participantRepository);
-		this.participantRepository.deleteAll();
-		this.meetingRepository.deleteAll();
-		this.userRepository.deleteAll();
+		deleteAllData();
+	}
+
+	private void deleteAllData() {
+		this.meetingRepository.deleteAllInBatch();
+		this.groupMemberRepository.deleteAllInBatch();
+		this.workGroupRepository.deleteAllInBatch();
+		this.userRepository.deleteAllInBatch();
 	}
 
 	@Test
@@ -174,12 +189,12 @@ class MeetingControllerTests {
 				}
 				""".formatted(this.memberBinh.getId(), this.memberAn.getId(), this.memberBinh.getId());
 
-		String responseBody = this.mockMvc.perform(postMeetings(3L, this.leader, body))
+		String responseBody = this.mockMvc.perform(postMeetings(this.groupAId, this.leader, body))
 			.andExpect(status().isCreated())
 			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
 			.andExpect(jsonPath("$.*", hasSize(16)))
 			.andExpect(jsonPath("$.id").isNumber())
-			.andExpect(jsonPath("$.groupId").value(3))
+			.andExpect(jsonPath("$.groupId").value(this.groupAId))
 			.andExpect(jsonPath("$.title").value("Họp kiểm tra tiến độ sprint 2"))
 			.andExpect(jsonPath("$.description").value("Rà soát API"))
 			.andExpect(jsonPath("$.externalLink").value("https://meet.google.com/cnpm-progress-sync"))
@@ -234,7 +249,7 @@ class MeetingControllerTests {
 				}
 				""".formatted(this.memberAn.getId(), this.memberBinh.getId());
 
-		this.mockMvc.perform(postMeetings(3L, this.memberAn, memberBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.memberAn, memberBody))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.creator.id").value(this.memberAn.getId()))
 			.andExpect(jsonPath("$.description").isEmpty())
@@ -253,7 +268,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.memberBinh, emptyInviteesBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.memberBinh, emptyInviteesBody))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.totalInvited").value(1))
 			.andExpect(jsonPath("$.participants", hasSize(1)))
@@ -269,9 +284,36 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.memberBinh, nullInviteesBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.memberBinh, nullInviteesBody))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.totalInvited").value(1));
+	}
+
+	@Test
+	void fieldsAndTimeSlotsAtExactMaxBoundariesAreAccepted() throws Exception {
+		String maxTitle = "t".repeat(200);
+		String maxDescription = "d".repeat(2000);
+		String maxExternalLink = "https://meet.google.com/" + "a".repeat(476);
+		String twentySlots = IntStream.range(0, 20)
+			.mapToObj((i) -> "{\"startTime\":\"2026-11-28T%02d:00:00Z\",\"endTime\":\"2026-11-28T%02d:30:00Z\"}"
+				.formatted(i, i))
+			.collect(Collectors.joining(","));
+
+		String body = """
+				{
+				  "title": "  %s  ",
+				  "description": "%s",
+				  "externalLink": "%s",
+				  "timeSlots": [%s]
+				}
+				""".formatted(maxTitle, maxDescription, maxExternalLink, twentySlots);
+
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, body))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.title").value(maxTitle))
+			.andExpect(jsonPath("$.description").value(maxDescription))
+			.andExpect(jsonPath("$.externalLink").value(maxExternalLink))
+			.andExpect(jsonPath("$.timeSlots", hasSize(20)));
 	}
 
 	@Test
@@ -287,7 +329,7 @@ class MeetingControllerTests {
 				}
 				""".formatted(this.memberAn.getId());
 
-		this.mockMvc.perform(postMeetings(3L, this.leader, body))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, body))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.title").value("Họp bất chấp lỗi thông báo"));
 		assertThat(this.meetingRepository.count()).isEqualTo(1);
@@ -297,7 +339,7 @@ class MeetingControllerTests {
 	@MethodSource("invalidFieldPayloads")
 	void invalidFieldsReturn400ValidationErrorAndSaveNothing(String scenario, String body, String expectedField)
 			throws Exception {
-		this.mockMvc.perform(postMeetings(3L, this.leader, body))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, body))
 			.andExpect(status().isBadRequest())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
@@ -347,7 +389,7 @@ class MeetingControllerTests {
 
 	@Test
 	void malformedJsonMissingTimezoneOffsetAndNonNumericGroupIdReturn400BadRequest() throws Exception {
-		this.mockMvc.perform(postMeetings(3L, this.leader, "{khong-phai-json"))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, "{khong-phai-json"))
 			.andExpect(status().isBadRequest())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
@@ -361,7 +403,20 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.leader, missingOffsetBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, missingOffsetBody))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		String numericTimestampBody = """
+				{
+				  "title": "Họp timestamp dạng số",
+				  "timeSlots": [
+				    { "startTime": 1890000000, "endTime": 1890003600 }
+				  ]
+				}
+				""";
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, numericTimestampBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
 			.andExpect(jsonPath("$.errors").doesNotExist());
@@ -394,7 +449,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.leader, pastBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, pastBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_TIME_SLOT"));
 
@@ -407,7 +462,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.leader, reversedBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, reversedBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_TIME_SLOT"));
 
@@ -421,7 +476,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.leader, duplicateBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, duplicateBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_TIME_SLOT"));
 
@@ -435,7 +490,21 @@ class MeetingControllerTests {
 				  ]
 				}
 				""".formatted(this.memberAn.getId(), this.outsider.getId());
-		this.mockMvc.perform(postMeetings(3L, this.leader, inviteOutsiderBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, inviteOutsiderBody))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_PARTICIPANT"));
+
+		// Mời thành viên thuộc nhóm B vào cuộc họp nhóm A -> 400 INVALID_PARTICIPANT
+		String inviteOtherGroupMemberBody = """
+				{
+				  "title": "Họp mời thành viên nhóm khác",
+				  "invitedUserIds": [%d],
+				  "timeSlots": [
+				    { "startTime": "2026-11-28T02:00:00Z", "endTime": "2026-11-28T03:00:00Z" }
+				  ]
+				}
+				""".formatted(this.leaderB.getId());
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, inviteOtherGroupMemberBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_PARTICIPANT"));
 		assertNoMeetingPersisted();
@@ -453,7 +522,7 @@ class MeetingControllerTests {
 					  ]
 					}
 					""".formatted(this.memberAn.getId());
-			this.mockMvc.perform(postMeetings(3L, this.leader, validBody))
+			this.mockMvc.perform(postMeetings(this.groupAId, this.leader, validBody))
 				.andExpect(status().isInternalServerError())
 				.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
 		}
@@ -476,7 +545,16 @@ class MeetingControllerTests {
 				""";
 
 		// Không có token -> 401
-		this.mockMvc.perform(post("/api/groups/3/meetings")
+		this.mockMvc.perform(post("/api/groups/{groupId}/meetings", this.groupAId)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(validBody))
+			.andExpect(status().isUnauthorized())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+		// Token sai định dạng/chữ ký -> 401
+		this.mockMvc.perform(post("/api/groups/{groupId}/meetings", this.groupAId)
+				.header(AUTHORIZATION, "Bearer token-khong-hop-le")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(validBody))
 			.andExpect(status().isUnauthorized())
@@ -493,15 +571,35 @@ class MeetingControllerTests {
 		String expiredToken = this.jwtEncoder
 			.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), expiredClaims))
 			.getTokenValue();
-		this.mockMvc.perform(post("/api/groups/3/meetings")
+		this.mockMvc.perform(post("/api/groups/{groupId}/meetings", this.groupAId)
 				.header(AUTHORIZATION, "Bearer " + expiredToken)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(validBody))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-		// Đã đăng nhập nhưng không thuộc nhóm -> 404 NOT_FOUND
-		this.mockMvc.perform(postMeetings(3L, this.outsider, validBody))
+		// Đã đăng nhập nhưng không thuộc nhóm -> 404 NOT_FOUND và không lộ tên nhóm
+		String outsiderResponse = this.mockMvc.perform(postMeetings(this.groupAId, this.outsider, validBody))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		assertThat(outsiderResponse).doesNotContain("Nhóm A");
+
+		// Thành viên nhóm B gọi vào nhóm A (và ngược lại) -> 404 NOT_FOUND
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leaderB, validBody))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+		this.mockMvc.perform(postMeetings(this.groupBId, this.leader, validBody))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+		// Nhóm không tồn tại -> 404 NOT_FOUND
+		this.mockMvc.perform(postMeetings(this.groupBId + 1000L, this.leader, validBody))
 			.andExpect(status().isNotFound())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -528,7 +626,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.outsider, invalidValidationBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.outsider, invalidValidationBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
@@ -543,7 +641,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""";
-		this.mockMvc.perform(postMeetings(3L, this.outsider, pastSlotBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.outsider, pastSlotBody))
 			.andExpect(status().isNotFound())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -559,7 +657,7 @@ class MeetingControllerTests {
 				  ]
 				}
 				""".formatted(this.outsider.getId());
-		this.mockMvc.perform(postMeetings(3L, this.leader, pastSlotAndOutsiderBody))
+		this.mockMvc.perform(postMeetings(this.groupAId, this.leader, pastSlotAndOutsiderBody))
 			.andExpect(status().isBadRequest())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("INVALID_TIME_SLOT"));
@@ -595,46 +693,8 @@ class MeetingControllerTests {
 
 		@Bean
 		@Primary
-		InMemoryGroupAccessAdapter inMemoryGroupAccessAdapter() {
-			return new InMemoryGroupAccessAdapter();
-		}
-
-		@Bean
-		@Primary
 		RecordingNotificationAdapter recordingNotificationAdapter() {
 			return new RecordingNotificationAdapter();
-		}
-
-	}
-
-	static class InMemoryGroupAccessAdapter implements MeetingGroupAccessPort {
-
-		private final Map<Long, Map<Long, Boolean>> membersByGroup = new ConcurrentHashMap<>();
-
-		void reset() {
-			this.membersByGroup.clear();
-		}
-
-		void setGroupMembers(Long groupId, Map<Long, Boolean> rolesByUserId) {
-			this.membersByGroup.put(groupId, new ConcurrentHashMap<>(rolesByUserId));
-		}
-
-		@Override
-		public GroupMemberAccess requireMember(Long groupId, Long userId) {
-			Map<Long, Boolean> members = this.membersByGroup.get(groupId);
-			if (members == null || !members.containsKey(userId)) {
-				throw new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
-			}
-			return new GroupMemberAccess(groupId, userId, members.get(userId));
-		}
-
-		@Override
-		public Set<Long> filterActiveMemberIds(Long groupId, Collection<Long> userIds) {
-			Map<Long, Boolean> members = this.membersByGroup.get(groupId);
-			if (members == null) {
-				return Set.of();
-			}
-			return userIds.stream().filter(members::containsKey).collect(Collectors.toSet());
 		}
 
 	}

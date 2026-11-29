@@ -16,13 +16,13 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
 import com.teamwork.backend.meeting.dto.TimeSlotResponse;
-import com.teamwork.backend.meeting.port.MeetingGroupAccessPort;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
@@ -46,7 +46,7 @@ public class MeetingService {
 
 	private final UserRepository userRepository;
 
-	private final MeetingGroupAccessPort meetingGroupAccessPort;
+	private final GroupAccessService groupAccessService;
 
 	private final ApplicationEventPublisher eventPublisher;
 
@@ -54,12 +54,12 @@ public class MeetingService {
 
 	public MeetingService(MeetingRepository meetingRepository, MeetingTimeSlotRepository meetingTimeSlotRepository,
 			MeetingParticipantRepository meetingParticipantRepository, UserRepository userRepository,
-			MeetingGroupAccessPort meetingGroupAccessPort, ApplicationEventPublisher eventPublisher, Clock clock) {
+			GroupAccessService groupAccessService, ApplicationEventPublisher eventPublisher, Clock clock) {
 		this.meetingRepository = meetingRepository;
 		this.meetingTimeSlotRepository = meetingTimeSlotRepository;
 		this.meetingParticipantRepository = meetingParticipantRepository;
 		this.userRepository = userRepository;
-		this.meetingGroupAccessPort = meetingGroupAccessPort;
+		this.groupAccessService = groupAccessService;
 		this.eventPublisher = eventPublisher;
 		this.clock = clock;
 	}
@@ -70,16 +70,16 @@ public class MeetingService {
 	 */
 	@Transactional
 	public MeetingDetailResponse createMeeting(Long groupId, Long currentUserId, CreateMeetingRequest request) {
-		this.meetingGroupAccessPort.requireMember(groupId, currentUserId);
+		this.groupAccessService.requireMember(groupId, currentUserId);
 
-		Instant now = Instant.now(this.clock);
+		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.MICROS);
 		List<NormalizedSlot> normalizedSlots = validateAndNormalizeSlots(request.timeSlots(), now);
 
 		Set<Long> invitedIds = (request.invitedUserIds() != null) ? new LinkedHashSet<>(request.invitedUserIds())
 				: new LinkedHashSet<>();
 		if (!invitedIds.isEmpty()) {
-			Set<Long> activeInvitedIds = this.meetingGroupAccessPort.filterActiveMemberIds(groupId, invitedIds);
-			if (activeInvitedIds.size() < invitedIds.size()) {
+			Set<Long> activeInvitedIds = this.groupAccessService.filterMemberIds(groupId, invitedIds);
+			if (!activeInvitedIds.containsAll(invitedIds)) {
 				throw new BusinessException(MeetingErrorCode.INVALID_PARTICIPANT);
 			}
 		}
@@ -168,7 +168,7 @@ public class MeetingService {
 		return new MeetingUserSummaryResponse(user.getId(), user.getFullName());
 	}
 
-	private static Comparator<MeetingUserSummaryResponse> vietnameseUserComparator() {
+	static Comparator<MeetingUserSummaryResponse> vietnameseUserComparator() {
 		Collator collator = Collator.getInstance(Locale.of("vi", "VN"));
 		collator.setStrength(Collator.TERTIARY);
 		return Comparator

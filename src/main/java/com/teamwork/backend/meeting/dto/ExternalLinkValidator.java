@@ -49,6 +49,9 @@ public class ExternalLinkValidator implements ConstraintValidator<ExternalLink, 
 			if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
 				return false;
 			}
+			if (uri.getRawUserInfo() != null) {
+				return false;
+			}
 			String host = uri.getHost();
 			return host != null && !host.isBlank();
 		}

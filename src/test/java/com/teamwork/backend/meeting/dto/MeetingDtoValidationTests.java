@@ -104,7 +104,7 @@ class MeetingDtoValidationTests {
 		assertSingleViolation(tooLong, "externalLink", "Liên kết họp trực tuyến tối đa 500 ký tự");
 
 		for (String badUrl : List.of("ftp://example.com", "javascript:alert(1)", "https://", "meet.google.com/abc",
-				"https://example.com/room 1")) {
+				"https://example.com/room 1", "https://user:pass@meet.google.com/abc")) {
 			CreateMeetingRequest invalid = new CreateMeetingRequest("Họp", null, badUrl, null, List.of(VALID_SLOT));
 			assertSingleViolation(invalid, "externalLink",
 					"Liên kết họp trực tuyến phải là URL bắt đầu bằng http:// hoặc https://");
@@ -133,6 +133,9 @@ class MeetingDtoValidationTests {
 		assertThatThrownBy(() -> JSON_MAPPER.readValue(
 				"{\"startTime\":\"2026-11-28T09:00:00\",\"endTime\":\"2026-11-28T10:00:00\"}",
 				TimeSlotRequest.class))
+			.isInstanceOf(RuntimeException.class);
+		assertThatThrownBy(() -> JSON_MAPPER.readValue(
+				"{\"startTime\":1890000000,\"endTime\":1890003600}", TimeSlotRequest.class))
 			.isInstanceOf(RuntimeException.class);
 	}
 
