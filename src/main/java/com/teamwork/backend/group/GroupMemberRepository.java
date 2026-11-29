@@ -1,5 +1,6 @@
 package com.teamwork.backend.group;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -9,8 +10,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Hai truy vấn dưới đây đi từ dòng thành viên của người gọi, nên không bao giờ trả nhóm mà người gọi không thuộc
- * (QĐ02). Số thành viên được đếm ngay trong cùng câu truy vấn để danh sách không phát sinh N+1 truy vấn.
+ * Hai truy vấn tìm nhóm dưới đây đi từ dòng thành viên của người gọi, nên không bao giờ trả nhóm mà người gọi không
+ * thuộc (QĐ02). Số thành viên được đếm ngay trong cùng câu truy vấn để danh sách không phát sinh N+1 truy vấn.
+ * <p>
+ * Hai truy vấn còn lại phục vụ kiểm tra quyền dùng chung ({@code common.access.GroupAccessService}, issue #12).
  */
 public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> {
 
@@ -35,5 +38,16 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
 			where m.user.id = :userId and g.id = :groupId
 			""")
 	Optional<GroupResponse> findGroupOfUser(@Param("userId") Long userId, @Param("groupId") Long groupId);
+
+	/**
+	 * Vai trò của {@code userId} trong nhóm {@code groupId}; rỗng nếu nhóm không tồn tại hoặc người đó không thuộc
+	 * nhóm.
+	 */
+	@Query("select m.role from GroupMember m where m.group.id = :groupId and m.user.id = :userId")
+	Optional<GroupRole> findRole(@Param("groupId") Long groupId, @Param("userId") Long userId);
+
+	/** Những id trong {@code userIds} hiện là thành viên của nhóm {@code groupId}. {@code userIds} không được rỗng. */
+	@Query("select m.user.id from GroupMember m where m.group.id = :groupId and m.user.id in :userIds")
+	List<Long> findMemberIds(@Param("groupId") Long groupId, @Param("userIds") Collection<Long> userIds);
 
 }

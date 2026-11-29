@@ -10,6 +10,14 @@ public enum GroupRole {
 	LEADER,
 
 	/** Thành viên thường. */
-	MEMBER
+	MEMBER;
+
+	/**
+	 * Vai trò này có đủ quyền của {@code minimumRole} hay không. Trưởng nhóm có mọi quyền của thành viên thường, nên
+	 * {@code LEADER} đạt mọi mức; {@code MEMBER} chỉ đạt mức {@code MEMBER}.
+	 */
+	public boolean isAtLeast(GroupRole minimumRole) {
+		return this == LEADER || this == minimumRole;
+	}
 
 }
