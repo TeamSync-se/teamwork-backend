@@ -10,27 +10,45 @@ Backend for Online Team Collaboration System – Software Engineering Project
 - JDK 21
 - Docker Desktop
 
-## Cấu hình biến môi trường
+## Biến môi trường và file `.env`
 
-File `.env.example` liệt kê cấu hình DB, CORS, JWT và các dịch vụ ngoài (R2, AI, SMTP). Chuẩn bị cấu hình cá nhân:
+Khóa dịch vụ và cấu hình riêng của từng máy không ghi vào code hay `application.properties`; file này chỉ tham chiếu tên biến, ví dụ `${R2_BUCKET:}`.
 
-1. Copy file mẫu: `cp .env.example .env`
-2. Mở `.env` và điền giá trị thật (khóa dịch vụ ngoài nhận qua kênh nội bộ nhóm; `JWT_SECRET` tự tạo theo bước 2 của mục "Chạy dự án").
-3. **Không commit file `.env`** — file này đã nằm trong `.gitignore`.
+- **Khi dev:** backend tự đọc file `.env` ở thư mục gốc dự án khi khởi động, không cần đặt biến trong terminal. Chuẩn bị file này:
+  1. Copy file mẫu: `cp .env.example .env`. File `.env.example` liệt kê đủ các biến, có chú thích từng biến.
+  2. Mở `.env` và điền giá trị thật: khóa dịch vụ ngoài nhận qua kênh nội bộ nhóm; `JWT_SECRET` tự tạo theo bước 2 của mục "Chạy dự án".
+  3. **Không commit file `.env`**: file này đã nằm trong `.gitignore`.
+- **Khi triển khai:** đặt biến môi trường của hệ thống. Biến hệ thống được ưu tiên hơn giá trị trong `.env`.
 
-Hiện backend đọc `DB_*`, `CORS_ALLOWED_ORIGINS` và `JWT_SECRET` (bắt buộc, xem bước 2 của mục "Chạy dự án") từ biến môi trường của tiến trình. Backend **chưa tự nạp `.env`**; cấu hình tự nạp file và ánh xạ các khóa R2, AI, SMTP thuộc issue #7. Chỉ sao chép file chưa làm các dịch vụ này hoạt động. Khi cần đổi cấu hình hiện tại, đặt biến môi trường trong terminal hoặc cấu hình chạy của IDE trước khi khởi động backend.
+Lưu ý khi viết `.env`:
+- Không bọc giá trị trong dấu nháy: `R2_BUCKET="abc"` sẽ lấy cả dấu nháy.
+- Dòng bắt đầu bằng `#` là chú thích. Dấu `\` phải viết thành `\\`.
+- Giá trị chỉ dùng ký tự ASCII (không dấu), vì backend đọc file theo bảng mã ISO-8859-1.
+- Backend tìm `.env` ở thư mục đang chạy: chạy `mvnw` từ thư mục gốc; chạy bằng IDE thì đặt thư mục làm việc (working directory) của cấu hình chạy là thư mục gốc.
+- Test cũng đọc `.env` nếu có, giống ứng dụng. Đổi `CORS_ALLOWED_ORIGINS` trong `.env` thì test CORS trên máy đó có thể không qua; CI không có `.env` nên không bị ảnh hưởng.
 
-Ví dụ PowerShell: `$env:CORS_ALLOWED_ORIGINS = 'http://localhost:3000,http://localhost:3001'`, rồi chạy `.\mvnw spring-boot:run`.
+| Biến | Bắt buộc | Dùng cho |
+|---|---|---|
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Không, mặc định khớp `compose.yaml` | PostgreSQL |
+| `CORS_ALLOWED_ORIGINS` | Không, mặc định `http://localhost:3000` | Origin frontend được gọi API |
+| `JWT_SECRET` | **Có**, ít nhất 32 byte | Khóa ký token đăng nhập (JWT) |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Chưa, cho tới khi làm tính năng tải tệp | Cloudflare R2 |
+| `AI_API_KEY`, `AI_MODEL` | Chưa, cho tới khi làm tính năng AI tóm tắt | Dịch vụ AI |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
+
+Biến bắt buộc mà thiếu, hoặc biến có giá trị sai, thì backend dừng ngay khi khởi động và ghi tên biến vào log; thông báo lỗi không chứa giá trị của khóa.
 
 Nhà cung cấp và model AI nhóm chọn được ghi tại `.env.example` (`AI_MODEL`) và issue #2; khi đổi model cần cập nhật đồng bộ `.env` chia sẻ nội bộ của nhóm.
 
 ## Chạy dự án
 1. Bật CSDL: `docker compose up -d`
-2. Đặt biến môi trường `JWT_SECRET`, là khóa ký token đăng nhập: một chuỗi ngẫu nhiên dài ít nhất 32 byte, mỗi người tự tạo trên máy mình và không commit. Thiếu biến này thì backend báo lỗi và không khởi động. Ví dụ tạo khóa ngẫu nhiên 48 byte:
-   - Windows (PowerShell): `$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $env:JWT_SECRET = [Convert]::ToBase64String($b)`
-   - macOS, Linux, Git Bash: `export JWT_SECRET=$(openssl rand -base64 48)`
+2. Đặt `JWT_SECRET`, là khóa ký token đăng nhập: một chuỗi ngẫu nhiên dài ít nhất 32 byte, mỗi người tự tạo trên máy mình và không commit. Thiếu biến này thì backend báo lỗi và không khởi động.
+   - Tạo khóa ngẫu nhiên 48 byte:
+     - Windows (PowerShell): `$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
+     - macOS, Linux, Git Bash: `openssl rand -base64 48`
+   - Ghi khóa vừa tạo vào file `.env` ở thư mục gốc dự án, một dòng dạng `JWT_SECRET=<khóa>`. Backend tự đọc file này khi khởi động; xem mục "Biến môi trường và file `.env`" bên trên.
 
-   Biến chỉ có hiệu lực trong cửa sổ terminal vừa đặt; chạy bằng IDE thì đặt trong cấu hình chạy (Run Configuration). Đổi khóa thì mọi token đã phát hành hết hiệu lực, người dùng phải đăng nhập lại.
+   Đổi khóa thì mọi token đã phát hành hết hiệu lực, người dùng phải đăng nhập lại.
 3. Chạy backend: `.\mvnw spring-boot:run` (Windows) hoặc `./mvnw spring-boot:run`
 4. Backend chạy ở http://localhost:8080. Flyway tự tạo bảng khi khởi động.
 5. Kiểm tra: mở http://localhost:8080/api/health, thấy `{"status":"UP"}` là backend đã chạy.
