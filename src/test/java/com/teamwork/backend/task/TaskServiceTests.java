@@ -1,0 +1,168 @@
+package com.teamwork.backend.task;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import com.teamwork.backend.common.access.GroupAccessService;
+import com.teamwork.backend.common.access.GroupMembership;
+import com.teamwork.backend.common.error.FieldErrorDetail;
+import com.teamwork.backend.common.error.FieldValidationException;
+import com.teamwork.backend.group.GroupRole;
+import com.teamwork.backend.task.dto.CreateTaskRequest;
+import com.teamwork.backend.task.dto.TaskDetailResponse;
+import com.teamwork.backend.task.dto.UpdateTaskRequest;
+import com.teamwork.backend.user.User;
+import com.teamwork.backend.user.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+/**
+ * Unit test cho {@link TaskService} với {@link Clock} cố định ở múi giờ Việt Nam và các kịch bản biên (#20).
+ */
+@ExtendWith(MockitoExtension.class)
+class TaskServiceTests {
+
+	private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+	/** 00:30 giờ Việt Nam ngày 2026-11-30, tương ứng 17:30 UTC ngày 2026-11-29 (lệch ngày so với UTC). */
+	private static final Instant VN_AFTER_MIDNIGHT_INSTANT = Instant.parse("2026-11-29T17:30:00Z");
+
+	private static final long GROUP_ID = 3L;
+
+	private static final long LEADER_ID = 1L;
+
+	private static final long ASSIGNEE_ID = 2L;
+
+	private static final long TASK_ID = 12L;
+
+	@Mock
+	private TaskRepository taskRepository;
+
+	@Mock
+	private GroupAccessService groupAccessService;
+
+	@Mock
+	private UserRepository userRepository;
+
+	private User leader;
+
+	private User assignee;
+
+	@BeforeEach
+	void setUpUsers() {
+		this.leader = new User("Nguyễn Minh Tuấn", "leader@example.com", "$2a$10$hash1");
+		ReflectionTestUtils.setField(this.leader, "id", LEADER_ID);
+		this.assignee = new User("Phạm Đức An", "member@example.com", "$2a$10$hash2");
+		ReflectionTestUtils.setField(this.assignee, "id", ASSIGNEE_ID);
+	}
+
+	@Test
+	void createTaskUsesVietnamDateAfterMidnightUtcOffset() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		given(this.groupAccessService.requireRole(GROUP_ID, LEADER_ID, GroupRole.LEADER))
+			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, List.of(ASSIGNEE_ID))).willReturn(Set.of(ASSIGNEE_ID));
+		given(this.taskRepository.save(any(Task.class))).willAnswer(invocation -> {
+			Task task = invocation.getArgument(0);
+			ReflectionTestUtils.setField(task, "id", TASK_ID);
+			return task;
+		});
+		given(this.userRepository.findAllById(Set.of(ASSIGNEE_ID, LEADER_ID)))
+			.willReturn(List.of(this.leader, this.assignee));
+
+		// Theo UTC vẫn đang là 2026-11-29, nhưng theo giờ Việt Nam đã sang 2026-11-30 nên 2026-11-29 là quá khứ
+		CreateTaskRequest utcYesterdayRequest = new CreateTaskRequest("Nhiệm vụ quá hạn VN", null,
+				LocalDate.of(2026, 11, 29), ASSIGNEE_ID);
+		assertThatThrownBy(() -> service.createTask(GROUP_ID, LEADER_ID, utcYesterdayRequest))
+			.isInstanceOf(FieldValidationException.class)
+			.satisfies(ex -> assertThat(((FieldValidationException) ex).getErrors())
+				.containsExactly(new FieldErrorDetail("dueDate", "Hạn chót không được ở trong quá khứ")));
+
+		// Ngày 2026-11-30 theo giờ Việt Nam là hôm nay -> hợp lệ
+		CreateTaskRequest vnTodayRequest = new CreateTaskRequest("Nhiệm vụ đúng hạn VN", null,
+				LocalDate.of(2026, 11, 30), ASSIGNEE_ID);
+		TaskDetailResponse response = service.createTask(GROUP_ID, LEADER_ID, vnTodayRequest);
+
+		assertThat(response.id()).isEqualTo(TASK_ID);
+		assertThat(response.dueDate()).isEqualTo(LocalDate.of(2026, 11, 30));
+		assertThat(response.createdAt()).isEqualTo(VN_AFTER_MIDNIGHT_INSTANT);
+		assertThat(response.updatedAt()).isEqualTo(VN_AFTER_MIDNIGHT_INSTANT);
+		verify(this.userRepository).findAllById(Set.of(ASSIGNEE_ID, LEADER_ID));
+	}
+
+	@Test
+	void updateTaskSucceedsWhenPastDueDateOmittedAndOldAssigneeLeftGroupAndRefreshesUpdatedAt() {
+		Instant createdAt = Instant.parse("2026-11-20T08:00:00Z");
+		Instant patchAt = Instant.parse("2026-11-30T09:15:45.789Z");
+		Clock fixedClock = Clock.fixed(patchAt, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		Task existing = new Task(GROUP_ID, "Tiêu đề cũ", "Mô tả cũ", LocalDate.of(2026, 11, 25), ASSIGNEE_ID, LEADER_ID,
+				createdAt);
+		ReflectionTestUtils.setField(existing, "id", TASK_ID);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, LEADER_ID))
+			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
+		given(this.taskRepository.findByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(existing));
+		given(this.taskRepository.save(any(Task.class))).willAnswer(invocation -> invocation.getArgument(0));
+		// Old assignee đã rời nhóm (không còn trong group_members) nhưng vẫn còn trong users
+		given(this.userRepository.findAllById(Set.of(ASSIGNEE_ID, LEADER_ID)))
+			.willReturn(List.of(this.leader, this.assignee));
+
+		UpdateTaskRequest patchTitleAndClearDescription = new UpdateTaskRequest(true, "Tiêu đề mới", true, null, false,
+				null);
+		TaskDetailResponse response = service.updateTask(GROUP_ID, TASK_ID, LEADER_ID, patchTitleAndClearDescription);
+
+		assertThat(response.title()).isEqualTo("Tiêu đề mới");
+		assertThat(response.description()).isNull();
+		assertThat(response.dueDate()).isEqualTo(LocalDate.of(2026, 11, 25));
+		assertThat(response.assignee().id()).isEqualTo(ASSIGNEE_ID);
+		assertThat(response.createdAt()).isEqualTo(createdAt);
+		assertThat(response.updatedAt()).isEqualTo(Instant.parse("2026-11-30T09:15:45Z"));
+	}
+
+	@Test
+	void createTaskSelfAssignQueriesSingleUserIdWithoutDuplicateSetError() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		given(this.groupAccessService.requireRole(GROUP_ID, LEADER_ID, GroupRole.LEADER))
+			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, List.of(LEADER_ID))).willReturn(Set.of(LEADER_ID));
+		given(this.taskRepository.save(any(Task.class))).willAnswer(invocation -> {
+			Task task = invocation.getArgument(0);
+			ReflectionTestUtils.setField(task, "id", TASK_ID);
+			return task;
+		});
+		given(this.userRepository.findAllById(Set.of(LEADER_ID))).willReturn(List.of(this.leader));
+
+		CreateTaskRequest selfAssignRequest = new CreateTaskRequest("Tự phụ trách", null, LocalDate.of(2026, 11, 30),
+				LEADER_ID);
+		TaskDetailResponse response = service.createTask(GROUP_ID, LEADER_ID, selfAssignRequest);
+
+		assertThat(response.assignee().id()).isEqualTo(LEADER_ID);
+		assertThat(response.creator().id()).isEqualTo(LEADER_ID);
+		verify(this.userRepository).findAllById(Set.of(LEADER_ID));
+	}
+
+}

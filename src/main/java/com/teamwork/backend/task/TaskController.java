@@ -1,0 +1,43 @@
+package com.teamwork.backend.task;
+
+import com.teamwork.backend.auth.CurrentUserId;
+import com.teamwork.backend.task.dto.CreateTaskRequest;
+import com.teamwork.backend.task.dto.TaskDetailResponse;
+import com.teamwork.backend.task.dto.UpdateTaskRequest;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * API tạo và chỉnh sửa thông tin nhiệm vụ trong nhóm làm việc, theo mục 3 và 6 của {@code docs/api/tasks.md}.
+ */
+@RestController
+@RequestMapping("/api/groups/{groupId}/tasks")
+public class TaskController {
+
+	private final TaskService taskService;
+
+	public TaskController(TaskService taskService) {
+		this.taskService = taskService;
+	}
+
+	@PostMapping
+	@ResponseStatus(HttpStatus.CREATED)
+	public TaskDetailResponse create(@CurrentUserId Long userId, @PathVariable Long groupId,
+			@Valid @RequestBody CreateTaskRequest request) {
+		return this.taskService.createTask(groupId, userId, request);
+	}
+
+	@PatchMapping("/{taskId}")
+	public TaskDetailResponse update(@CurrentUserId Long userId, @PathVariable Long groupId, @PathVariable Long taskId,
+			@Valid @RequestBody UpdateTaskRequest request) {
+		return this.taskService.updateTask(groupId, taskId, userId, request);
+	}
+
+}
