@@ -19,6 +19,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import com.jayway.jsonpath.JsonPath;
@@ -30,6 +35,7 @@ import com.teamwork.backend.group.GroupMemberRepository;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.group.WorkGroup;
 import com.teamwork.backend.group.WorkGroupRepository;
+import com.teamwork.backend.task.dto.UpdateTaskRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.junit.jupiter.api.AfterAll;
@@ -45,9 +51,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Kiểm thử tích hợp cho API tạo nhiệm vụ ({@code POST /api/groups/{groupId}/tasks}) và sửa thông tin nhiệm vụ
@@ -84,6 +92,15 @@ class TaskControllerTests {
 
 	@Autowired
 	private Clock clock;
+
+	@Autowired
+	private TaskService taskService;
+
+	@Autowired
+	private TransactionTemplate transactionTemplate;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	private User leader;
 
@@ -588,6 +605,119 @@ class TaskControllerTests {
 		Task unchanged = this.taskRepository.findById(existing.getId()).orElseThrow();
 		assertThat(unchanged.getTitle()).isEqualTo("Tiêu đề gốc");
 		assertThat(unchanged.getDueDate()).isEqualTo(initialDueDate);
+	}
+
+	@Test
+	void memberOfGroupACallingGroupBEndpointsWithValidPayloadsReturns404() throws Exception {
+		LocalDate validDueDate = LocalDate.now(this.clock).plusDays(3);
+		Task taskInGroupB = this.taskRepository.save(new Task(this.groupB.getId(), "Nhiệm vụ nhóm B", null, validDueDate,
+				this.otherGroupLeader.getId(), this.otherGroupLeader.getId(), Instant.now(this.clock)));
+
+		String createBody = """
+				{"title": "Tạo chéo nhóm", "dueDate": "%s", "assigneeId": %d}
+				""".formatted(validDueDate, this.otherGroupLeader.getId());
+		this.mockMvc
+			.perform(postJson(tasksPath(this.groupB.getId()), this.member, createBody))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", tasksPath(this.groupB.getId())))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		assertThat(this.taskRepository.count()).isEqualTo(1L);
+
+		String patchBody = """
+				{"title": "Sửa chéo nhóm"}
+				""";
+		String patchPath = taskPath(this.groupB.getId(), taskInGroupB.getId());
+		this.mockMvc
+			.perform(patchJson(patchPath, this.member, patchBody))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", patchPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		Task unchanged = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
+		assertThat(unchanged.getTitle()).isEqualTo("Nhiệm vụ nhóm B");
+	}
+
+	@Test
+	void concurrentPartialUpdatesPreserveBothFieldsWithoutLostUpdate() throws Exception {
+		LocalDate initialDueDate = LocalDate.now(this.clock).plusDays(4);
+		Task existing = this.taskRepository.save(new Task(this.groupA.getId(), "Tiêu đề gốc", "Mô tả gốc",
+				initialDueDate, this.member.getId(), this.leader.getId(), Instant.now(this.clock)));
+		String path = taskPath(this.groupA.getId(), existing.getId());
+
+		CountDownLatch tx1Locked = new CountDownLatch(1);
+		CountDownLatch tx2Dispatched = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> tx1Future = executor.submit(() -> {
+				this.transactionTemplate.executeWithoutResult(status -> {
+					this.taskService.updateTask(this.groupA.getId(), existing.getId(), this.leader.getId(),
+							new UpdateTaskRequest(true, "Tiêu đề mới", false, null, false, null));
+					tx1Locked.countDown();
+					assertThat(awaitLatch(tx2Dispatched)).isTrue();
+					boolean waiterObserved = awaitTaskLockWaiter();
+					assertThat(waiterObserved).isTrue();
+				});
+			});
+
+			Future<?> tx2Future = executor.submit(() -> {
+				assertThat(awaitLatch(tx1Locked)).isTrue();
+				tx2Dispatched.countDown();
+				this.mockMvc
+					.perform(patchJson(path, this.leader, """
+							{"description": "Mô tả mới"}
+							"""))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.title").value("Tiêu đề mới"))
+					.andExpect(jsonPath("$.description").value("Mô tả mới"))
+					.andExpect(jsonPath("$.dueDate").value(initialDueDate.toString()));
+				return null;
+			});
+
+			tx1Future.get(10, TimeUnit.SECONDS);
+			tx2Future.get(10, TimeUnit.SECONDS);
+		}
+		finally {
+			executor.shutdownNow();
+		}
+
+		Task persisted = this.taskRepository.findById(existing.getId()).orElseThrow();
+		assertThat(persisted.getTitle()).isEqualTo("Tiêu đề mới");
+		assertThat(persisted.getDescription()).isEqualTo("Mô tả mới");
+		assertThat(persisted.getDueDate()).isEqualTo(initialDueDate);
+	}
+
+	private static boolean awaitLatch(CountDownLatch latch) {
+		try {
+			return latch.await(5, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return false;
+		}
+	}
+
+	private boolean awaitTaskLockWaiter() {
+		long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (System.nanoTime() < deadlineNanos) {
+			Boolean waitingOnTasks = this.jdbcTemplate.queryForObject("""
+					SELECT EXISTS (
+						SELECT 1
+						FROM pg_locks waiting
+						JOIN pg_locks rel ON rel.pid = waiting.pid
+						WHERE NOT waiting.granted
+						  AND rel.relation = 'tasks'::regclass
+					)
+					""", Boolean.class);
+			if (Boolean.TRUE.equals(waitingOnTasks)) {
+				return true;
+			}
+			try {
+				TimeUnit.MILLISECONDS.sleep(10);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+		return false;
 	}
 
 	private MockHttpServletRequestBuilder postJson(String path, User actor, String body) {

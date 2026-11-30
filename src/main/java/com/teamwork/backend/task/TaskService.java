@@ -86,11 +86,15 @@ public class TaskService {
 	@Transactional
 	public TaskDetailResponse updateTask(Long groupId, Long taskId, Long currentUserId, UpdateTaskRequest request) {
 		GroupMembership membership = this.groupAccessService.requireMember(groupId, currentUserId);
-		Task task = this.taskRepository.findByIdAndGroupId(taskId, groupId)
-			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
 		if (!membership.isLeader()) {
+			// Kiểm tra tồn tại không khóa dòng trước khi từ chối quyền để giữ thứ tự 404 -> 403 và tránh MEMBER chiếm khóa
+			if (this.taskRepository.findByIdAndGroupId(taskId, groupId).isEmpty()) {
+				throw new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ");
+			}
 			throw new BusinessException(CommonErrorCode.FORBIDDEN, "Chỉ Trưởng nhóm được thực hiện thao tác này");
 		}
+		Task task = this.taskRepository.findByIdAndGroupIdForUpdate(taskId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
 
 		if (request.dueDateProvided()) {
 			LocalDate today = LocalDate.now(this.clock);

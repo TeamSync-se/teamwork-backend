@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.time.Clock;
@@ -16,6 +17,8 @@ import java.util.Set;
 
 import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.access.GroupMembership;
+import com.teamwork.backend.common.error.BusinessException;
+import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.error.FieldErrorDetail;
 import com.teamwork.backend.common.error.FieldValidationException;
 import com.teamwork.backend.group.GroupRole;
@@ -122,7 +125,7 @@ class TaskServiceTests {
 
 		given(this.groupAccessService.requireMember(GROUP_ID, LEADER_ID))
 			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
-		given(this.taskRepository.findByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(existing));
+		given(this.taskRepository.findByIdAndGroupIdForUpdate(TASK_ID, GROUP_ID)).willReturn(Optional.of(existing));
 		given(this.taskRepository.save(any(Task.class))).willAnswer(invocation -> invocation.getArgument(0));
 		// Old assignee đã rời nhóm (không còn trong group_members) nhưng vẫn còn trong users
 		given(this.userRepository.findAllById(Set.of(ASSIGNEE_ID, LEADER_ID)))
@@ -138,6 +141,42 @@ class TaskServiceTests {
 		assertThat(response.assignee().id()).isEqualTo(ASSIGNEE_ID);
 		assertThat(response.createdAt()).isEqualTo(createdAt);
 		assertThat(response.updatedAt()).isEqualTo(Instant.parse("2026-11-30T09:15:45Z"));
+		verify(this.taskRepository, never()).findByIdAndGroupId(any(), any());
+	}
+
+	@Test
+	void updateTaskAsMemberChecksExistenceWithoutRowLockAndPreserves404Before403() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+		UpdateTaskRequest patchRequest = new UpdateTaskRequest(true, "Tiêu đề thử", false, null, false, null);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.findByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.updateTask(GROUP_ID, TASK_ID, ASSIGNEE_ID, patchRequest))
+			.isInstanceOf(BusinessException.class)
+			.satisfies(ex -> {
+				BusinessException businessException = (BusinessException) ex;
+				assertThat(businessException.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND);
+				assertThat(businessException.getMessage()).isEqualTo("Không tìm thấy nhiệm vụ");
+			});
+
+		Task existing = new Task(GROUP_ID, "Tiêu đề cũ", "Mô tả cũ", LocalDate.of(2026, 11, 30), ASSIGNEE_ID, LEADER_ID,
+				VN_AFTER_MIDNIGHT_INSTANT);
+		ReflectionTestUtils.setField(existing, "id", TASK_ID);
+		given(this.taskRepository.findByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(existing));
+
+		assertThatThrownBy(() -> service.updateTask(GROUP_ID, TASK_ID, ASSIGNEE_ID, patchRequest))
+			.isInstanceOf(BusinessException.class)
+			.satisfies(ex -> {
+				BusinessException businessException = (BusinessException) ex;
+				assertThat(businessException.getErrorCode()).isEqualTo(CommonErrorCode.FORBIDDEN);
+				assertThat(businessException.getMessage()).isEqualTo("Chỉ Trưởng nhóm được thực hiện thao tác này");
+			});
+
+		verify(this.taskRepository, never()).findByIdAndGroupIdForUpdate(any(), any());
 	}
 
 	@Test
