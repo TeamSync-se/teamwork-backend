@@ -47,6 +47,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return respond(ex, problem, new HttpHeaders(), request);
 	}
 
+	/** Lỗi kiểm tra dữ liệu nghiệp vụ ở tầng service cần trả {@code errors} theo từng trường. */
+	@ExceptionHandler(FieldValidationException.class)
+	public ResponseEntity<Object> handleFieldValidation(FieldValidationException ex, WebRequest request) {
+		return respond(ex, ApiProblems.validation(ex.getErrors(), pathOf(request)), new HttpHeaders(), request);
+	}
+
 	/** Lỗi kiểm tra dữ liệu ở tầng service ({@code @Validated}). */
 	@ExceptionHandler(ConstraintViolationException.class)
 	public ResponseEntity<Object> handleConstraintViolation(ConstraintViolationException ex, WebRequest request) {
