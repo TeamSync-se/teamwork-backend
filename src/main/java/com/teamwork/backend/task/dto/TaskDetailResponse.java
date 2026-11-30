@@ -19,9 +19,9 @@ public record TaskDetailResponse(
 		LocalDate dueDate,
 		TaskUserSummaryResponse assignee,
 		TaskUserSummaryResponse creator,
-		@JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss'Z'", timezone = "UTC")
+		@JsonFormat(shape = JsonFormat.Shape.STRING)
 		Instant createdAt,
-		@JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss'Z'", timezone = "UTC")
+		@JsonFormat(shape = JsonFormat.Shape.STRING)
 		Instant updatedAt) {
 
 }

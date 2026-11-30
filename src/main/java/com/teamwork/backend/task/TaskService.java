@@ -3,7 +3,6 @@ package com.teamwork.backend.task;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +71,7 @@ public class TaskService {
 			throw new FieldValidationException(errors);
 		}
 
-		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.SECONDS);
+		Instant now = Instant.now(this.clock);
 		Task task = new Task(groupId, request.title(), request.description(), request.dueDate(), request.assigneeId(),
 				currentUserId, now);
 		Task saved = this.taskRepository.save(task);
@@ -107,7 +106,7 @@ public class TaskService {
 		String nextTitle = request.titleProvided() ? request.title() : task.getTitle();
 		String nextDescription = request.descriptionProvided() ? request.description() : task.getDescription();
 		LocalDate nextDueDate = request.dueDateProvided() ? request.dueDate() : task.getDueDate();
-		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.SECONDS);
+		Instant now = Instant.now(this.clock);
 		task.updateDetails(nextTitle, nextDescription, nextDueDate, now);
 		Task saved = this.taskRepository.save(task);
 		return toDetailResponse(saved);

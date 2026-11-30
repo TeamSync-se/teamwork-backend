@@ -4,7 +4,7 @@ import java.time.LocalDate;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.CodePointLength;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
@@ -17,7 +17,7 @@ public record CreateTaskRequest(
 
 		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		@NotBlank(message = "Tên nhiệm vụ không được để trống")
-		@Size(max = 255, message = "Tên nhiệm vụ tối đa 255 ký tự")
+		@CodePointLength(max = 255, message = "Tên nhiệm vụ tối đa 255 ký tự")
 		String title,
 
 		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)

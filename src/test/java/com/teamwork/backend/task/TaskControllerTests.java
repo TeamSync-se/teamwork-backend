@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -52,6 +53,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -72,6 +74,8 @@ class TaskControllerTests {
 
 	private static final String ISO_UTC_SECONDS = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z";
 
+	private static final String ISO_UTC_TASK_TIMESTAMP = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z";
+
 	@Autowired
 	private MockMvc mockMvc;
 
@@ -90,7 +94,7 @@ class TaskControllerTests {
 	@Autowired
 	private JwtTokenService jwtTokenService;
 
-	@Autowired
+	@MockitoSpyBean
 	private Clock clock;
 
 	@Autowired
@@ -185,8 +189,8 @@ class TaskControllerTests {
 			.andExpect(jsonPath("$.assignee.fullName").value("Phạm Đức An"))
 			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
 			.andExpect(jsonPath("$.creator.fullName").value("Nguyễn Minh Tuấn"))
-			.andExpect(jsonPath("$.createdAt").value(matchesPattern(ISO_UTC_SECONDS)))
-			.andExpect(jsonPath("$.updatedAt").value(matchesPattern(ISO_UTC_SECONDS)))
+			.andExpect(jsonPath("$.createdAt").value(matchesPattern(ISO_UTC_TASK_TIMESTAMP)))
+			.andExpect(jsonPath("$.updatedAt").value(matchesPattern(ISO_UTC_TASK_TIMESTAMP)))
 			.andReturn()
 			.getResponse()
 			.getContentAsString(StandardCharsets.UTF_8);
@@ -226,6 +230,27 @@ class TaskControllerTests {
 			.andExpect(jsonPath("$.description").value(nullValue()))
 			.andExpect(jsonPath("$.assignee.id").value(this.leader.getId()))
 			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()));
+	}
+
+	@Test
+	void createTaskCountsUnicodeCodePointsAfterStrippingTitle() throws Exception {
+		String title = "a".repeat(254) + "😀";
+		String path = tasksPath(this.groupA.getId());
+		String body = """
+				{"title": "  %s  ", "dueDate": "%s", "assigneeId": %d}
+				""";
+		LocalDate dueDate = LocalDate.now(this.clock).plusDays(1);
+
+		this.mockMvc.perform(postJson(path, this.leader, body.formatted(title, dueDate, this.member.getId())))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.title").value(title));
+
+		this.mockMvc.perform(postJson(path, this.leader, body.formatted(title + "a", dueDate, this.member.getId())))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.errors[*].field").value(hasItem("title")));
+
+		assertThat(this.taskRepository.findAll()).extracting(Task::getTitle).containsExactly(title);
 	}
 
 	@Test
@@ -375,6 +400,61 @@ class TaskControllerTests {
 	// ---------------------------------------------------------------- PATCH /api/groups/{groupId}/tasks/{taskId}
 
 	@Test
+	void updateTaskInSameSecondPreservesFractionalTimeInResponseAndDatabase() throws Exception {
+		Instant createdAt = Instant.parse("2026-11-30T09:15:45.100123Z");
+		Instant updatedAt = Instant.parse("2026-11-30T09:15:45.800789Z");
+		doReturn(createdAt).when(this.clock).instant();
+		String body = """
+				{"title": "Tiêu đề ban đầu", "dueDate": "%s", "assigneeId": %d}
+				""".formatted(LocalDate.now(this.clock).plusDays(1), this.member.getId());
+
+		String responseBody = this.mockMvc.perform(postJson(tasksPath(this.groupA.getId()), this.leader, body))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.createdAt").value(createdAt.toString()))
+			.andExpect(jsonPath("$.updatedAt").value(createdAt.toString()))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		Number taskId = JsonPath.read(responseBody, "$.id");
+
+		doReturn(updatedAt).when(this.clock).instant();
+		this.mockMvc.perform(patchJson(taskPath(this.groupA.getId(), taskId.longValue()), this.leader, """
+				{"title": "Tiêu đề đã sửa"}
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.title").value("Tiêu đề đã sửa"))
+			.andExpect(jsonPath("$.createdAt").value(createdAt.toString()))
+			.andExpect(jsonPath("$.updatedAt").value(updatedAt.toString()));
+
+		Task saved = this.taskRepository.findById(taskId.longValue()).orElseThrow();
+		assertThat(saved.getTitle()).isEqualTo("Tiêu đề đã sửa");
+		assertThat(saved.getCreatedAt()).isEqualTo(createdAt);
+		assertThat(saved.getUpdatedAt()).isEqualTo(updatedAt).isAfter(saved.getCreatedAt());
+	}
+
+	@Test
+	void updateTaskCountsUnicodeCodePointsAfterStrippingTitle() throws Exception {
+		String title = "a".repeat(254) + "😀";
+		Task existing = this.taskRepository.save(new Task(this.groupA.getId(), "Tiêu đề ban đầu", null,
+				LocalDate.now(this.clock).plusDays(1), this.member.getId(), this.leader.getId(), Instant.now(this.clock)));
+		String path = taskPath(this.groupA.getId(), existing.getId());
+		String body = """
+				{"title": "  %s  "}
+				""";
+
+		this.mockMvc.perform(patchJson(path, this.leader, body.formatted(title)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.title").value(title));
+
+		this.mockMvc.perform(patchJson(path, this.leader, body.formatted(title + "a")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.errors[*].field").value(hasItem("title")));
+
+		assertThat(this.taskRepository.findById(existing.getId()).orElseThrow().getTitle()).isEqualTo(title);
+	}
+
+	@Test
 	void updateTaskSupportsPartialUpdatesAndClearsDescription() throws Exception {
 		LocalDate initialDueDate = LocalDate.now(this.clock).plusDays(3);
 		Instant olderInstant = Instant.now(this.clock).minusSeconds(120).truncatedTo(ChronoUnit.SECONDS);
@@ -397,7 +477,7 @@ class TaskControllerTests {
 			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
 			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
 			.andExpect(jsonPath("$.createdAt").value(olderInstant.toString()))
-			.andExpect(jsonPath("$.updatedAt").value(matchesPattern(ISO_UTC_SECONDS)));
+			.andExpect(jsonPath("$.updatedAt").value(matchesPattern(ISO_UTC_TASK_TIMESTAMP)));
 
 		Task afterTitlePatch = this.taskRepository.findById(existing.getId()).orElseThrow();
 		assertThat(afterTitlePatch.getUpdatedAt()).isAfter(olderInstant);

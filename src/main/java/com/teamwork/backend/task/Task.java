@@ -17,8 +17,7 @@ import jakarta.persistence.Table;
 /**
  * Thực thể nhiệm vụ trong một nhóm làm việc, ánh xạ bảng {@code tasks} (issue #20).
  * <p>
- * Thời điểm tạo và cập nhật luôn được lưu ở UTC, làm tròn xuống giây để khớp định dạng trả về trong
- * {@code docs/api/tasks.md}.
+ * Thời điểm tạo và cập nhật được lưu với độ chính xác micro giây của PostgreSQL và trả về theo UTC.
  */
 @Entity
 @Table(name = "tasks")
@@ -68,7 +67,7 @@ public class Task {
 		this.status = TaskStatus.TODO;
 		this.assigneeId = assigneeId;
 		this.creatorId = creatorId;
-		Instant timestamp = now.truncatedTo(ChronoUnit.SECONDS);
+		Instant timestamp = now.truncatedTo(ChronoUnit.MICROS);
 		this.createdAt = timestamp;
 		this.updatedAt = timestamp;
 	}
@@ -76,7 +75,7 @@ public class Task {
 	@PrePersist
 	void ensureTimestamps() {
 		if (this.createdAt == null) {
-			Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+			Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 			this.createdAt = now;
 			if (this.updatedAt == null) {
 				this.updatedAt = now;
@@ -89,7 +88,7 @@ public class Task {
 		this.title = title;
 		this.description = description;
 		this.dueDate = dueDate;
-		this.updatedAt = now.truncatedTo(ChronoUnit.SECONDS);
+		this.updatedAt = now.truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public Long getId() {

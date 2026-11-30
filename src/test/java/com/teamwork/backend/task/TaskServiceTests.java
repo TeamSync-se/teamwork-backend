@@ -140,7 +140,7 @@ class TaskServiceTests {
 		assertThat(response.dueDate()).isEqualTo(LocalDate.of(2026, 11, 25));
 		assertThat(response.assignee().id()).isEqualTo(ASSIGNEE_ID);
 		assertThat(response.createdAt()).isEqualTo(createdAt);
-		assertThat(response.updatedAt()).isEqualTo(Instant.parse("2026-11-30T09:15:45Z"));
+		assertThat(response.updatedAt()).isEqualTo(patchAt);
 		verify(this.taskRepository, never()).findByIdAndGroupId(any(), any());
 	}
 

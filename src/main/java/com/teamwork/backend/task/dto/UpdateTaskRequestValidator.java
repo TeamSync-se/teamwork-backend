@@ -24,13 +24,14 @@ public class UpdateTaskRequestValidator implements ConstraintValidator<ValidUpda
 		boolean valid = true;
 		context.disableDefaultConstraintViolation();
 		if (request.titleProvided()) {
-			if (request.title() == null || request.title().isBlank()) {
+			String title = request.title();
+			if (title == null || title.isBlank()) {
 				context.buildConstraintViolationWithTemplate("Tên nhiệm vụ không được để trống")
 					.addPropertyNode("title")
 					.addConstraintViolation();
 				valid = false;
 			}
-			else if (request.title().length() > 255) {
+			else if (title.codePointCount(0, title.length()) > 255) {
 				context.buildConstraintViolationWithTemplate("Tên nhiệm vụ tối đa 255 ký tự")
 					.addPropertyNode("title")
 					.addConstraintViolation();
