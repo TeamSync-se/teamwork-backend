@@ -4,13 +4,13 @@
 
 CREATE TABLE tasks (
     id          BIGSERIAL    PRIMARY KEY,
-    group_id    BIGINT       NOT NULL REFERENCES work_groups (id) ON DELETE CASCADE,
-    title       VARCHAR(255) NOT NULL,
+    group_id    BIGINT       NOT NULL CONSTRAINT tasks_group_id_fkey REFERENCES work_groups (id) ON DELETE CASCADE,
+    title       VARCHAR(255) NOT NULL CONSTRAINT tasks_title_not_blank_check CHECK (btrim(title) <> ''),
     description TEXT,
     due_date    DATE         NOT NULL,
-    status      VARCHAR(20)  NOT NULL DEFAULT 'TODO' CHECK (status IN ('TODO', 'IN_PROGRESS', 'DONE')),
-    assignee_id BIGINT       NOT NULL REFERENCES users (id),
-    creator_id  BIGINT       NOT NULL REFERENCES users (id),
+    status      VARCHAR(20)  NOT NULL DEFAULT 'TODO' CONSTRAINT tasks_status_check CHECK (status IN ('TODO', 'IN_PROGRESS', 'DONE')),
+    assignee_id BIGINT       NOT NULL CONSTRAINT tasks_assignee_id_fkey REFERENCES users (id),
+    creator_id  BIGINT       NOT NULL CONSTRAINT tasks_creator_id_fkey REFERENCES users (id),
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );

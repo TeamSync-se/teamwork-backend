@@ -8,12 +8,17 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import com.teamwork.backend.TestcontainersConfiguration;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -28,6 +33,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @Import(TestcontainersConfiguration.class)
 class TaskMigrationTests {
 
+	private static final TimeZone TEST_TIME_ZONE = TimeZone.getTimeZone("Asia/Ho_Chi_Minh");
+
+	private static TimeZone originalTimeZone;
+
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
 
@@ -39,6 +48,17 @@ class TaskMigrationTests {
 	private Long leaderId;
 
 	private Long memberId;
+
+	@BeforeAll
+	static void useIanaTimeZone() {
+		originalTimeZone = TimeZone.getDefault();
+		TimeZone.setDefault(TEST_TIME_ZONE);
+	}
+
+	@AfterAll
+	static void restoreTimeZone() {
+		TimeZone.setDefault(originalTimeZone);
+	}
 
 	@BeforeEach
 	void setUpFixtures() {
@@ -116,6 +136,30 @@ class TaskMigrationTests {
 				VALUES (?, ?, NULL, ?, ?)
 				""", this.groupId, "Nhiệm vụ", this.memberId, this.leaderId))
 			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// status = NULL bị từ chối bởi ràng buộc NOT NULL
+		assertThatThrownBy(() -> this.jdbcTemplate.update("""
+				INSERT INTO tasks (group_id, title, due_date, status, assignee_id, creator_id)
+				VALUES (?, ?, ?, NULL, ?, ?)
+				""", this.groupId, "Nhiệm vụ", Date.valueOf(dueDate), this.memberId, this.leaderId))
+			.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void enforcesTitleNotBlankAndAllowsLongDescription() {
+		LocalDate dueDate = LocalDate.of(2026, 12, 15);
+		for (String blankTitle : List.of("", "   ")) {
+			assertConstraintViolation(
+					() -> insertTask(this.groupId, blankTitle, null, dueDate, this.memberId, this.leaderId),
+					"tasks_title_not_blank_check");
+		}
+
+		String longDescription = "mô tả ".repeat(80);
+		Long taskId = insertTask(this.groupId, "Mô tả dài hơn 255 ký tự", longDescription, dueDate, this.memberId,
+				this.leaderId);
+		String storedDescription = this.jdbcTemplate.queryForObject("SELECT description FROM tasks WHERE id = ?",
+				String.class, taskId);
+		assertThat(storedDescription).isEqualTo(longDescription);
 	}
 
 	@Test
@@ -131,9 +175,9 @@ class TaskMigrationTests {
 		}
 
 		for (String invalidStatus : List.of("CANCELLED", "todo", "")) {
-			assertThatThrownBy(
-					() -> this.jdbcTemplate.update("UPDATE tasks SET status = ? WHERE id = ?", invalidStatus, taskId))
-				.isInstanceOf(DataIntegrityViolationException.class);
+			assertConstraintViolation(
+					() -> this.jdbcTemplate.update("UPDATE tasks SET status = ? WHERE id = ?", invalidStatus, taskId),
+					"tasks_status_check");
 		}
 	}
 
@@ -144,26 +188,29 @@ class TaskMigrationTests {
 		long missingUserId = this.leaderId + this.memberId + 9999L;
 
 		// group_id không tồn tại trong work_groups bị từ chối
-		assertThatThrownBy(() -> insertTask(missingGroupId, "Nhiệm vụ", null, dueDate, this.memberId, this.leaderId))
-			.isInstanceOf(DataIntegrityViolationException.class);
+		assertConstraintViolation(
+				() -> insertTask(missingGroupId, "Nhiệm vụ", null, dueDate, this.memberId, this.leaderId),
+				"tasks_group_id_fkey");
 
 		// assignee_id không tồn tại trong users bị từ chối
-		assertThatThrownBy(() -> insertTask(this.groupId, "Nhiệm vụ", null, dueDate, missingUserId, this.leaderId))
-			.isInstanceOf(DataIntegrityViolationException.class);
+		assertConstraintViolation(
+				() -> insertTask(this.groupId, "Nhiệm vụ", null, dueDate, missingUserId, this.leaderId),
+				"tasks_assignee_id_fkey");
 
 		// creator_id không tồn tại trong users bị từ chối
-		assertThatThrownBy(() -> insertTask(this.groupId, "Nhiệm vụ", null, dueDate, this.memberId, missingUserId))
-			.isInstanceOf(DataIntegrityViolationException.class);
+		assertConstraintViolation(
+				() -> insertTask(this.groupId, "Nhiệm vụ", null, dueDate, this.memberId, missingUserId),
+				"tasks_creator_id_fkey");
 
 		Long taskId = insertTask(this.groupId, "Thiết kế CSDL", "Tạo bảng tasks", dueDate, this.memberId,
 				this.leaderId);
 		assertThat(taskId).isNotNull();
 
 		// Chặn xóa người dùng đang được tham chiếu bởi assignee_id hoặc creator_id
-		assertThatThrownBy(() -> this.jdbcTemplate.update("DELETE FROM users WHERE id = ?", this.memberId))
-			.isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> this.jdbcTemplate.update("DELETE FROM users WHERE id = ?", this.leaderId))
-			.isInstanceOf(DataIntegrityViolationException.class);
+		assertConstraintViolation(() -> this.jdbcTemplate.update("DELETE FROM users WHERE id = ?", this.memberId),
+				"tasks_assignee_id_fkey");
+		assertConstraintViolation(() -> this.jdbcTemplate.update("DELETE FROM users WHERE id = ?", this.leaderId),
+				"tasks_creator_id_fkey");
 
 		// Xóa nhóm trong work_groups tự động xóa các nhiệm vụ thuộc nhóm (ON DELETE CASCADE)
 		this.jdbcTemplate.update("DELETE FROM work_groups WHERE id = ?", this.groupId);
@@ -173,7 +220,7 @@ class TaskMigrationTests {
 	}
 
 	@Test
-	void createsExpectedIndexes() {
+	void createsExpectedNonUniqueIndexes() {
 		Map<String, String> indexDefinitions = this.jdbcTemplate.query(
 				"SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'tasks'",
 				(rs) -> {
@@ -184,9 +231,32 @@ class TaskMigrationTests {
 					return result;
 				});
 
-		assertThat(indexDefinitions).containsKeys("tasks_pkey", "tasks_group_id_status_idx", "tasks_assignee_id_idx");
-		assertThat(indexDefinitions.get("tasks_group_id_status_idx")).contains("(group_id, status)");
-		assertThat(indexDefinitions.get("tasks_assignee_id_idx")).contains("(assignee_id)");
+		assertThat(indexDefinitions).containsOnlyKeys("tasks_pkey", "tasks_group_id_status_idx",
+				"tasks_assignee_id_idx");
+		assertThat(indexDefinitions.get("tasks_group_id_status_idx"))
+			.startsWith("CREATE INDEX ")
+			.contains("(group_id, status)");
+		assertThat(indexDefinitions.get("tasks_assignee_id_idx"))
+			.startsWith("CREATE INDEX ")
+			.contains("(assignee_id)");
+
+		// Nhiều nhiệm vụ cùng (group_id, status, assignee_id) đều hợp lệ (index không phải UNIQUE)
+		LocalDate dueDate = LocalDate.of(2026, 12, 15);
+		insertTask(this.groupId, "Nhiệm vụ 1", null, dueDate, this.memberId, this.leaderId);
+		insertTask(this.groupId, "Nhiệm vụ 2", null, dueDate, this.memberId, this.leaderId);
+		Integer count = this.jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM tasks WHERE group_id = ? AND status = 'TODO' AND assignee_id = ?", Integer.class,
+				this.groupId, this.memberId);
+		assertThat(count).isEqualTo(2);
+	}
+
+	private static void assertConstraintViolation(ThrowingCallable action, String expectedConstraintName) {
+		assertThatThrownBy(action).isInstanceOf(DataIntegrityViolationException.class).satisfies(ex -> {
+			assertThat(ex.getCause()).isInstanceOf(PSQLException.class);
+			PSQLException psql = (PSQLException) ex.getCause();
+			assertThat(psql.getServerErrorMessage()).isNotNull();
+			assertThat(psql.getServerErrorMessage().getConstraint()).isEqualTo(expectedConstraintName);
+		});
 	}
 
 	private Long insertUser(String fullName, String email) {
