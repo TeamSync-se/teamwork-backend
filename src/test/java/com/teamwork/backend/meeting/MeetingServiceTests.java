@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -27,6 +28,8 @@ import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
+import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
+import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.meeting.port.MeetingNotificationEventListener;
@@ -63,6 +66,9 @@ class MeetingServiceTests {
 	private MeetingParticipantRepository participantRepository;
 
 	@Mock
+	private MeetingVoteRepository voteRepository;
+
+	@Mock
 	private UserRepository userRepository;
 
 	@Mock
@@ -82,8 +88,8 @@ class MeetingServiceTests {
 	@BeforeEach
 	void setUp() {
 		this.meetingService = new MeetingService(this.meetingRepository, this.slotRepository,
-				this.participantRepository, this.userRepository, this.groupAccessService, this.eventPublisher,
-				FIXED_CLOCK);
+				this.participantRepository, this.voteRepository, this.userRepository, this.groupAccessService,
+				this.eventPublisher, FIXED_CLOCK);
 		this.user1 = userWithId(1L, "Nguyễn Văn An");
 		this.user2 = userWithId(2L, "Hoàng Văn Dũng");
 		this.user3 = userWithId(3L, "Lê Hoàng Đặng");
@@ -255,6 +261,123 @@ class MeetingServiceTests {
 		assertThat(response.participants()).extracting(MeetingUserSummaryResponse::id).containsExactly(2L, 5L);
 		assertThat(response.timeSlots()).extracting((s) -> s.endTime().toString())
 			.containsExactly("2026-11-28T03:00:00Z", "2026-11-28T04:00:00Z");
+	}
+
+	@Test
+	void submitVotesDeduplicatesAndSortsSelectedSlotsByTimeSlotOrder() {
+		Meeting meeting = new Meeting(GROUP_ID, 1L, "Họp", null, null, NOW);
+		ReflectionTestUtils.setField(meeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+		MeetingTimeSlot slot2 = slotWithId(102L, "2026-11-28T02:00:00Z", "2026-11-28T04:00:00Z");
+		MeetingTimeSlot slot3 = slotWithId(103L, "2026-11-28T07:00:00Z", "2026-11-28T08:00:00Z");
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(meeting));
+		given(this.participantRepository.existsByMeetingIdAndUserId(MEETING_ID, 2L)).willReturn(true);
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1, slot2, slot3));
+
+		SubmitVotesResponse response = this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 2L,
+				new SubmitVotesRequest(List.of(103L, 101L, 103L)));
+
+		assertThat(response.meetingId()).isEqualTo(MEETING_ID);
+		assertThat(response.selectedSlotIds()).containsExactly(101L, 103L);
+		verify(this.voteRepository).deleteByUserIdAndSlotIdIn(2L, List.of(101L, 102L, 103L));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<MeetingVote>> votesCaptor = ArgumentCaptor.forClass(List.class);
+		verify(this.voteRepository).saveAll(votesCaptor.capture());
+		assertThat(votesCaptor.getValue()).extracting(MeetingVote::getSlotId).containsExactly(101L, 103L);
+		assertThat(votesCaptor.getValue()).allSatisfy((vote) -> {
+			assertThat(vote.getUserId()).isEqualTo(2L);
+			assertThat(vote.getCreatedAt()).isEqualTo(NOW);
+		});
+	}
+
+	@Test
+	void submitVotesWithEmptyListClearsExistingVotesWithoutSaving() {
+		Meeting meeting = new Meeting(GROUP_ID, 1L, "Họp", null, null, NOW);
+		ReflectionTestUtils.setField(meeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(meeting));
+		given(this.participantRepository.existsByMeetingIdAndUserId(MEETING_ID, 2L)).willReturn(true);
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1));
+
+		SubmitVotesResponse response = this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 2L,
+				new SubmitVotesRequest(List.of()));
+
+		assertThat(response.selectedSlotIds()).isEmpty();
+		verify(this.voteRepository).deleteByUserIdAndSlotIdIn(2L, List.of(101L));
+		verify(this.voteRepository, never()).saveAll(anyList());
+	}
+
+	@Test
+	void submitVotesEnforcesErrorOrderAndRejectsInvalidStates() {
+		// 1. Không thuộc nhóm -> 404 trước khi chạm MeetingRepository
+		BusinessException notFoundGroup = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFoundGroup);
+		assertThatThrownBy(() -> this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 99L,
+				new SubmitVotesRequest(List.of(101L))))
+			.isSameAs(notFoundGroup);
+		verify(this.meetingRepository, never()).findByIdAndGroupIdForUpdate(any(), any());
+
+		// 2. Cuộc họp không tồn tại hoặc thuộc nhóm khác -> 404
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID)).willReturn(Optional.empty());
+		assertThatThrownBy(() -> this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 2L,
+				new SubmitVotesRequest(List.of(101L))))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+
+		// 3. Không được mời (kể cả khi cuộc họp đã CONFIRMED) -> 403 FORBIDDEN trước 409
+		Meeting confirmedMeeting = new Meeting(GROUP_ID, 1L, "Họp đã chốt", null, null, NOW);
+		ReflectionTestUtils.setField(confirmedMeeting, "id", MEETING_ID);
+		ReflectionTestUtils.setField(confirmedMeeting, "status", MeetingStatus.CONFIRMED);
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(confirmedMeeting));
+		given(this.participantRepository.existsByMeetingIdAndUserId(MEETING_ID, 3L)).willReturn(false);
+		given(this.groupAccessService.requireMember(GROUP_ID, 3L))
+			.willReturn(new GroupMembership(GROUP_ID, 3L, GroupRole.MEMBER));
+		assertThatThrownBy(() -> this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 3L,
+				new SubmitVotesRequest(List.of(101L))))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.FORBIDDEN));
+
+		// 4. Được mời nhưng cuộc họp đã CONFIRMED -> 409 MEETING_ALREADY_CONFIRMED (trước 400 INVALID_SLOT_SELECTION)
+		given(this.participantRepository.existsByMeetingIdAndUserId(MEETING_ID, 2L)).willReturn(true);
+		assertThatThrownBy(() -> this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 2L,
+				new SubmitVotesRequest(List.of(999L))))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.MEETING_ALREADY_CONFIRMED));
+
+		// 5. Đang VOTING nhưng chọn slot không thuộc cuộc họp -> 400 INVALID_SLOT_SELECTION, không xóa phiếu cũ
+		Meeting votingMeeting = new Meeting(GROUP_ID, 1L, "Họp đang bình chọn", null, null, NOW);
+		ReflectionTestUtils.setField(votingMeeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(votingMeeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1));
+		assertThatThrownBy(() -> this.meetingService.submitVotes(GROUP_ID, MEETING_ID, 2L,
+				new SubmitVotesRequest(List.of(101L, 999L))))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.INVALID_SLOT_SELECTION));
+		verify(this.voteRepository, never()).deleteByUserIdAndSlotIdIn(any(), any());
+		verify(this.voteRepository, never()).saveAll(anyList());
+	}
+
+	private static MeetingTimeSlot slotWithId(Long id, String startIso, String endIso) {
+		MeetingTimeSlot slot = new MeetingTimeSlot(MEETING_ID, Instant.parse(startIso), Instant.parse(endIso));
+		ReflectionTestUtils.setField(slot, "id", id);
+		return slot;
 	}
 
 	private static User userWithId(Long id, String fullName) {

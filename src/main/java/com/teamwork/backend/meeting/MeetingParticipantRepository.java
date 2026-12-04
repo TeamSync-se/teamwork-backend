@@ -8,4 +8,6 @@ public interface MeetingParticipantRepository extends JpaRepository<MeetingParti
 
 	List<MeetingParticipant> findByMeetingId(Long meetingId);
 
+	boolean existsByMeetingIdAndUserId(Long meetingId, Long userId);
+
 }

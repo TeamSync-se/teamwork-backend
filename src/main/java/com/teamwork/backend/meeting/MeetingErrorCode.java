@@ -4,13 +4,15 @@ import com.teamwork.backend.common.error.ErrorCode;
 import org.springframework.http.HttpStatus;
 
 /**
- * Mã lỗi riêng của phân hệ cuộc họp cho chức năng tạo cuộc họp và đề xuất khung giờ (#27), khớp bảng mã lỗi
- * trong {@code docs/api/meetings.md}. Đổi tên hay xóa mã ở đây là đổi hợp đồng: phải sửa tài liệu trước.
+ * Mã lỗi riêng của phân hệ cuộc họp (#27, #28), khớp bảng mã lỗi trong {@code docs/api/meetings.md}.
+ * Đổi tên hay xóa mã ở đây là đổi hợp đồng: phải sửa tài liệu trước.
  */
 public enum MeetingErrorCode implements ErrorCode {
 
 	INVALID_TIME_SLOT(HttpStatus.BAD_REQUEST, "Khung giờ họp không hợp lệ"),
-	INVALID_PARTICIPANT(HttpStatus.BAD_REQUEST, "Có thành viên được mời không thuộc nhóm");
+	INVALID_PARTICIPANT(HttpStatus.BAD_REQUEST, "Có thành viên được mời không thuộc nhóm"),
+	INVALID_SLOT_SELECTION(HttpStatus.BAD_REQUEST, "Khung giờ được chọn không thuộc cuộc họp này"),
+	MEETING_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "Cuộc họp đã chốt lịch, không thể thay đổi bình chọn");
 
 	private final HttpStatus status;
 
