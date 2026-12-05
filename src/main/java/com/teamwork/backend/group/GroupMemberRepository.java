@@ -4,8 +4,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import com.teamwork.backend.group.dto.GroupMemberResponse;
 import com.teamwork.backend.group.dto.GroupResponse;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,7 +15,8 @@ import org.springframework.data.repository.query.Param;
  * Hai truy vấn tìm nhóm dưới đây đi từ dòng thành viên của người gọi, nên không bao giờ trả nhóm mà người gọi không
  * thuộc (QĐ02). Số thành viên được đếm ngay trong cùng câu truy vấn để danh sách không phát sinh N+1 truy vấn.
  * <p>
- * Hai truy vấn còn lại phục vụ kiểm tra quyền dùng chung ({@code common.access.GroupAccessService}, issue #12).
+ * Hai truy vấn tiếp theo phục vụ kiểm tra quyền dùng chung ({@code common.access.GroupAccessService}, issue #12);
+ * hai truy vấn cuối phục vụ xem danh sách và loại bỏ thành viên ({@code GroupMemberService}, issue #14).
  */
 public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> {
 
@@ -49,5 +52,29 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
 	/** Những id trong {@code userIds} hiện là thành viên của nhóm {@code groupId}. {@code userIds} không được rỗng. */
 	@Query("select m.user.id from GroupMember m where m.group.id = :groupId and m.user.id in :userIds")
 	List<Long> findMemberIds(@Param("groupId") Long groupId, @Param("userIds") Collection<Long> userIds);
+
+	/**
+	 * Thành viên của nhóm {@code groupId} (#14): Trưởng nhóm đứng đầu, sau đó theo thời điểm tham gia, người vào trước
+	 * đứng trước. {@code joined_at} chỉ lưu đến giây, nên xếp thêm theo id dòng để thứ tự luôn cố định.
+	 */
+	@Query("""
+			select new com.teamwork.backend.group.dto.GroupMemberResponse(u.id, u.fullName, u.email, m.role,
+				m.joinedAt)
+			from GroupMember m join m.user u
+			where m.group.id = :groupId
+			order by case when m.role = com.teamwork.backend.group.GroupRole.LEADER then 0 else 1 end,
+				m.joinedAt asc, m.id asc
+			""")
+	List<GroupMemberResponse> findMembersOfGroup(@Param("groupId") Long groupId);
+
+	/**
+	 * Xóa dòng thành viên của {@code userId} trong nhóm {@code groupId}, chỉ khi người đó đang có vai trò
+	 * {@code role} (#14).
+	 *
+	 * @return số dòng đã xóa: {@code 1}, hoặc {@code 0} khi người đó không còn trong nhóm hay có vai trò khác
+	 */
+	@Modifying
+	@Query("delete from GroupMember m where m.group.id = :groupId and m.user.id = :userId and m.role = :role")
+	int deleteMember(@Param("groupId") Long groupId, @Param("userId") Long userId, @Param("role") GroupRole role);
 
 }
