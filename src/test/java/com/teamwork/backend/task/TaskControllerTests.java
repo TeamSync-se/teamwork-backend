@@ -46,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -798,6 +799,130 @@ class TaskControllerTests {
 			}
 		}
 		return false;
+	}
+
+	private Task taskAssignedToMember() {
+		return this.taskRepository.save(new Task(this.groupA.getId(), "Phân công", "Nội dung", LocalDate.now(this.clock),
+				this.member.getId(), this.leader.getId(), Instant.parse("2026-01-01T00:00:00Z")));
+	}
+
+	private String assigneePath(Task task) {
+		return taskPath(task.getGroupId(), task.getId()) + "/assignee";
+	}
+
+	private static String assigneeBody(Long userId) {
+		return "{\"assigneeId\":%d}".formatted(userId);
+	}
+
+	@Test
+	void reassignTaskFromLeaderToMemberPreservesCreator() throws Exception {
+		Task task = this.taskRepository.save(new Task(this.groupA.getId(), "Phân công", null, LocalDate.now(this.clock),
+				this.leader.getId(), this.leader.getId(), Instant.parse("2026-01-01T00:00:00Z")));
+		String response = this.mockMvc.perform(patchJson(assigneePath(task), this.leader, assigneeBody(this.member.getId())))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()))
+			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
+			.andExpect(jsonPath("$.creator.fullName").value(this.leader.getFullName()))
+			.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+		Task saved = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(saved.getAssigneeId()).isEqualTo(this.member.getId());
+		assertThat(saved.getCreatorId()).isEqualTo(this.leader.getId());
+		assertThat(saved.getUpdatedAt()).isAfter(task.getUpdatedAt());
+		assertThat(saved.getUpdatedAt()).isEqualTo(Instant.parse(JsonPath.<String>read(response, "$.updatedAt")));
+	}
+
+	@Test
+	void reassignTaskAfterFormerAssigneeLeftAndRetryPreservesTimestamp() throws Exception {
+		Task task = taskAssignedToMember();
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		String path = assigneePath(task);
+		String body = assigneeBody(this.leader.getId());
+		String response = this.mockMvc.perform(patchJson(path, this.leader, body))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(task.getId()))
+			.andExpect(jsonPath("$.groupId").value(task.getGroupId()))
+			.andExpect(jsonPath("$.title").value(task.getTitle()))
+			.andExpect(jsonPath("$.description").value(task.getDescription()))
+			.andExpect(jsonPath("$.dueDate").value(task.getDueDate().toString()))
+			.andExpect(jsonPath("$.status").value("TODO"))
+			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
+			.andExpect(jsonPath("$.assignee.id").value(this.leader.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.leader.getFullName()))
+			.andExpect(jsonPath("$.createdAt").value(task.getCreatedAt().toString()))
+			.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+		Task saved = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(saved.getUpdatedAt()).isAfter(task.getUpdatedAt());
+		assertThat(saved.getUpdatedAt()).isEqualTo(Instant.parse(JsonPath.<String>read(response, "$.updatedAt")));
+		assertThat(saved.getAssigneeId()).isEqualTo(this.leader.getId());
+
+		this.mockMvc.perform(patchJson(path, this.leader, body))
+			.andExpect(status().isOk())
+			.andExpect(content().json(response));
+		assertThat(this.taskRepository.findById(task.getId()).orElseThrow().getUpdatedAt()).isEqualTo(saved.getUpdatedAt());
+	}
+
+	@Test
+	void reassignTaskRejectsFormerAssigneeOutsiderAndUnknownUser() throws Exception {
+		Task task = taskAssignedToMember();
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		for (Long userId : new Long[] { this.member.getId(), this.otherGroupLeader.getId(), Long.MAX_VALUE }) {
+			this.mockMvc.perform(patchJson(assigneePath(task), this.leader, assigneeBody(userId)))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.errors[0].field").value("assigneeId"));
+		}
+		Task unchanged = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(unchanged.getAssigneeId()).isEqualTo(task.getAssigneeId());
+		assertThat(unchanged.getUpdatedAt()).isEqualTo(task.getUpdatedAt());
+	}
+
+	@Test
+	void reassignTaskChecksAuthenticationGroupTaskThenRole() throws Exception {
+		Task task = taskAssignedToMember();
+		String path = assigneePath(task);
+		String body = assigneeBody(Long.MAX_VALUE);
+		this.mockMvc.perform(patch(path).contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path));
+		for (String groupPath : new String[] { path, taskPath(Long.MAX_VALUE, task.getId()) + "/assignee" }) {
+			this.mockMvc.perform(patchJson(groupPath, this.outsider, body))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", groupPath));
+		}
+		this.mockMvc.perform(patchJson(path, this.member, body))
+			.andExpectAll(problem(403, "FORBIDDEN", "Chỉ Trưởng nhóm được thực hiện thao tác này", path));
+		for (String missing : new String[] { taskPath(this.groupA.getId(), Long.MAX_VALUE),
+				taskPath(this.groupB.getId(), task.getId()) }) {
+			String missingPath = missing + "/assignee";
+			this.mockMvc.perform(patchJson(missingPath, this.leader, body))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missingPath));
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "{}", "{\"assigneeId\":null}" })
+	void reassignTaskRequiresAssigneeBeforeGroupCheck(String body) throws Exception {
+		this.mockMvc.perform(patchJson(assigneePath(taskAssignedToMember()), this.outsider, body))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.errors[0].field").value("assigneeId"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "{", "{\"assigneeId\":\"2\"}", "{\"assigneeId\":1.5}" })
+	void reassignTaskRejectsMalformedBody(String body) throws Exception {
+		String path = assigneePath(taskAssignedToMember());
+		this.mockMvc.perform(patchJson(path, this.leader, body))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/api/groups/x/tasks/1/assignee", "/api/groups/1/tasks/x/assignee" })
+	void reassignTaskRejectsInvalidPathIds(String path) throws Exception {
+		this.mockMvc.perform(patchJson(path, this.leader, assigneeBody(this.member.getId())))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path));
 	}
 
 	private MockHttpServletRequestBuilder postJson(String path, User actor, String body) {
