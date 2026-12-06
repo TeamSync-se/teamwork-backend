@@ -3,6 +3,8 @@ package com.teamwork.backend.meeting;
 import com.teamwork.backend.auth.CurrentUserId;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
+import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
+import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,6 +35,16 @@ public class MeetingController {
 	public MeetingDetailResponse createMeeting(@PathVariable("groupId") Long groupId, @CurrentUserId Long currentUserId,
 			@Valid @RequestBody CreateMeetingRequest request) {
 		return this.meetingService.createMeeting(groupId, currentUserId, request);
+	}
+
+	/**
+	 * Ghi nhận, cập nhật hoặc hủy bình chọn khung giờ họp của người gọi (UC14, #28).
+	 */
+	@PostMapping("/{meetingId}/votes")
+	public SubmitVotesResponse submitVotes(@PathVariable("groupId") Long groupId,
+			@PathVariable("meetingId") Long meetingId, @CurrentUserId Long currentUserId,
+			@Valid @RequestBody SubmitVotesRequest request) {
+		return this.meetingService.submitVotes(groupId, meetingId, currentUserId, request);
 	}
 
 }
