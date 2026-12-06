@@ -516,11 +516,13 @@ class MeetingVoteControllerTests {
 						if (!voteStarted.await(5, TimeUnit.SECONDS)) {
 							throw new IllegalStateException("Quá thời gian chờ luồng bình chọn bắt đầu");
 						}
-						Thread.sleep(250);
 					}
 					catch (InterruptedException ex) {
 						Thread.currentThread().interrupt();
 						throw new IllegalStateException(ex);
+					}
+					if (!awaitMeetingLockWaiter()) {
+						throw new IllegalStateException("Quá thời gian chờ luồng bình chọn chạm khóa dòng cuộc họp");
 					}
 					this.jdbcTemplate.update(
 							"UPDATE meetings SET status = 'CONFIRMED', confirmed_slot_id = ? WHERE id = ?",
@@ -550,6 +552,32 @@ class MeetingVoteControllerTests {
 		finally {
 			executor.shutdownNow();
 		}
+	}
+
+	private boolean awaitMeetingLockWaiter() {
+		long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (System.nanoTime() < deadlineNanos) {
+			Boolean waitingOnMeetings = this.jdbcTemplate.queryForObject("""
+					SELECT EXISTS (
+						SELECT 1
+						FROM pg_locks waiting
+						JOIN pg_locks rel ON rel.pid = waiting.pid
+						WHERE NOT waiting.granted
+						  AND rel.relation = 'meetings'::regclass
+					)
+					""", Boolean.class);
+			if (Boolean.TRUE.equals(waitingOnMeetings)) {
+				return true;
+			}
+			try {
+				TimeUnit.MILLISECONDS.sleep(10);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+		return false;
 	}
 
 	private int performConcurrentVote(CountDownLatch ready, CountDownLatch start, String body) throws Exception {
