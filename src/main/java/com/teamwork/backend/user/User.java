@@ -62,6 +62,11 @@ public class User {
 		this.createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 	}
 
+	/** {@code fullName} phải đã được kiểm tra và bỏ khoảng trắng ở hai đầu. */
+	public void changeFullName(String fullName) {
+		this.fullName = fullName;
+	}
+
 	public Long getId() {
 		return this.id;
 	}
