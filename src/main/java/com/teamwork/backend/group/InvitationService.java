@@ -3,7 +3,6 @@ package com.teamwork.backend.group;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 
 import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.error.BusinessException;
@@ -74,7 +73,7 @@ public class InvitationService {
 		// Kiểm tra quyền trước khi tra email, để chỉ Trưởng nhóm biết được một email đã đăng ký hay chưa.
 		this.groupAccessService.requireRole(groupId, userId, GroupRole.LEADER);
 
-		String inviteeEmail = normalizeEmail(request.email());
+		String inviteeEmail = User.normalizeEmail(request.email());
 		User invitee = this.userRepository.findByEmail(inviteeEmail)
 			.orElseThrow(() -> new FieldValidationException(
 					List.of(new FieldErrorDetail("email", EMAIL_NOT_REGISTERED_MESSAGE))));
@@ -172,11 +171,6 @@ public class InvitationService {
 	private User findCaller(Long userId) {
 		return this.userRepository.findById(userId)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
-	}
-
-	/** Chuẩn hóa như {@code AuthService}: email lưu ở dạng chữ thường nên so sánh không phân biệt hoa thường. */
-	private static String normalizeEmail(String email) {
-		return email.strip().toLowerCase(Locale.ROOT);
 	}
 
 	/**
