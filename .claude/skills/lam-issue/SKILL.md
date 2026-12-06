@@ -17,18 +17,19 @@ Có ba **điểm dừng** (đánh dấu ⏸) phải chờ người dùng trả l
 
 1. `gh issue view <số> --json number,title,body,labels,assignees,state`
 2. Issue đã đóng: báo và dừng.
-3. Issue còn nhãn `chua-co-AC` hoặc mục Acceptance Criteria trống: **không viết code**. Đề nghị soạn nháp Acceptance Criteria từ Use Case trong `docs/requirements/PA02.md` cho người dùng xem, rồi dừng. Chỉ cập nhật issue trên GitHub khi người dùng yêu cầu rõ ràng.
+3. Issue còn nhãn `chua-co-AC` hoặc mục Acceptance Criteria trống: **không viết code**. Đề nghị soạn nháp Acceptance Criteria từ Use Case trong `docs/requirements/PA02.md`, đối chiếu với bảng liên quan ở mục 4.2 của `docs/requirements/PA03.md`, cho người dùng xem, rồi dừng. Chỉ cập nhật issue trên GitHub khi người dùng yêu cầu rõ ràng.
 4. Đọc dòng **Cứng** trong mục Phụ thuộc, kiểm tra trạng thái từng issue: `gh issue view <số> --json state,title`. Issue nào chưa đóng thì liệt kê ra và hỏi người dùng có làm trước phần không phụ thuộc không.
 5. Issue chưa có ai được gán: nhắc người dùng tự gán mình.
 
 ## Bước 2: Đọc tài liệu và lập kế hoạch
 
-1. Đọc các tài liệu ở mục 2 của `docs/huong-dan-dong-gop.md`: Use Case và prototype ghi trong issue, các file quy ước API, hợp đồng API, ERD nếu đã có.
+1. Đọc các tài liệu ở mục 2 của `docs/huong-dan-dong-gop.md`: Use Case và prototype ghi trong issue, đặc tả bảng liên quan ở mục 4.2 của `docs/requirements/PA03.md`, các file quy ước API, hợp đồng API.
 2. Đọc phần code hiện có liên quan để không viết trùng.
 3. Trình bày kế hoạch:
    - Bảng ánh xạ **từng dòng Acceptance Criteria** sang cách làm và test sẽ chứng minh nó.
    - File sẽ tạo hoặc sửa, theo cấu trúc package ở mục 4.
    - Migration mới (tên theo quy ước), API mới (đường dẫn, dữ liệu gửi và nhận, mã lỗi).
+   - Chỗ Acceptance Criteria lệch PA03 (tên bảng, cột, ràng buộc), kèm đề xuất xử lý theo quy tắc ở mục 4 của `docs/huong-dan-dong-gop.md`.
    - Thư viện mới cần thêm, kèm lý do.
    - Câu hỏi còn mở mà issue chưa trả lời.
 
