@@ -14,6 +14,7 @@ labels: backend, chua-co-AC
 
 - **Truy vết:** 
 - **Màn hình prototype (PA02 mục 5):** 
+- **Bảng dữ liệu (PA03 mục 4.2):** 
 
 ## Acceptance Criteria
 <!-- Chưa có Acceptance Criteria thì chưa được bắt đầu làm issue này.

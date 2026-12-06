@@ -77,6 +77,7 @@ Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi đ�
 
 ## Quy trình làm việc với issue
 - Danh sách yêu cầu nằm ở [docs/requirements/features.md](docs/requirements/features.md); mỗi dòng là một issue.
+- Tài liệu đồ án đã nộp nằm cùng thư mục: [PA01](docs/requirements/PA01.md) (quy định nghiệp vụ), [PA02](docs/requirements/PA02.md) (Use Case, prototype), [PA03](docs/requirements/PA03.md) (kiến trúc, đặc tả CSDL).
 - **Milestone 1:** yêu cầu bắt buộc `[B]`. **Milestone 3:** yêu cầu nâng cao `[N]`.
 - Issue có nhãn `nen-tang` được ưu tiên làm trước.
 - Issue có nhãn `chua-co-AC` chưa được bắt đầu: người nhận việc điền Acceptance Criteria, nhờ một thành viên khác đọc lại, rồi gỡ nhãn.
