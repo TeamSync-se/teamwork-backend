@@ -5,9 +5,11 @@ import java.util.List;
 import com.teamwork.backend.auth.CurrentUserId;
 import com.teamwork.backend.group.dto.CreateGroupRequest;
 import com.teamwork.backend.group.dto.GroupResponse;
+import com.teamwork.backend.group.dto.UpdateGroupRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -42,6 +44,12 @@ public class GroupController {
 	@GetMapping("/{groupId}")
 	public GroupResponse get(@CurrentUserId Long userId, @PathVariable Long groupId) {
 		return this.groupService.getGroup(userId, groupId);
+	}
+
+	@PatchMapping("/{groupId}")
+	public GroupResponse update(@CurrentUserId Long userId, @PathVariable Long groupId,
+			@Valid @RequestBody UpdateGroupRequest request) {
+		return this.groupService.updateGroup(userId, groupId, request);
 	}
 
 }
