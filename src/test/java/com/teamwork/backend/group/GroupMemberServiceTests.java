@@ -67,7 +67,7 @@ class GroupMemberServiceTests {
 
 	/**
 	 * Người được chọn vừa bị loại khỏi nhóm: câu lệnh nâng quyền không sửa dòng nào. Trả 404; lỗi ném ra làm Spring
-	 * hoàn tác bước hạ quyền người gọi (kiểm tra trên CSDL thật ở {@code GroupRoleTransferConcurrencyTests}).
+	 * hoàn tác bước hạ quyền người gọi (kiểm tra trên CSDL thật ở {@code GroupConcurrencyTests}).
 	 */
 	@Test
 	void targetRemovedByConcurrentRequestReturns404() {

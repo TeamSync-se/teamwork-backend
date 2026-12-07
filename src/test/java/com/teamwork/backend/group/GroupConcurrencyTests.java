@@ -16,6 +16,8 @@ import java.util.stream.Collectors;
 import com.teamwork.backend.TestcontainersConfiguration;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.group.dto.GroupResponse;
+import com.teamwork.backend.group.dto.UpdateGroupRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -29,16 +31,19 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Đổi vai trò khi có một giao dịch khác đang sửa cùng nhóm (#15), với CSDL thật. Mỗi test giữ giao dịch thứ nhất ở
- * trạng thái chưa commit, chạy yêu cầu thứ hai ở một luồng khác, kiểm tra yêu cầu đó phải chờ khóa dòng, rồi mới cho
- * giao dịch thứ nhất commit.
+ * Sửa nhóm và đổi vai trò khi có một giao dịch khác đang sửa cùng nhóm (#15), với CSDL thật. Mỗi test giữ giao dịch
+ * thứ nhất ở trạng thái chưa commit, chạy yêu cầu thứ hai ở một luồng khác, kiểm tra yêu cầu đó phải chờ khóa dòng,
+ * rồi mới cho giao dịch thứ nhất commit.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
-class GroupRoleTransferConcurrencyTests {
+class GroupConcurrencyTests {
 
 	/** Đủ lâu để yêu cầu thứ hai chạy tới câu lệnh bị khóa. */
 	private static final long BLOCKED_CHECK_MILLIS = 500;
+
+	@Autowired
+	private GroupService groupService;
 
 	@Autowired
 	private GroupMemberService groupMemberService;
@@ -74,7 +79,7 @@ class GroupRoleTransferConcurrencyTests {
 		this.leaderA = this.userRepository.save(new User("Nguyễn Minh Tuấn", "tuan@example.com", "$2a$10$hash"));
 		this.memberB = this.userRepository.save(new User("Trần Hoàng Nam", "nam@example.com", "$2a$10$hash"));
 		this.memberC = this.userRepository.save(new User("Lê Thị Mai", "mai@example.com", "$2a$10$hash"));
-		WorkGroup group = this.workGroupRepository.save(new WorkGroup("Đồ án CNPM", null));
+		WorkGroup group = this.workGroupRepository.save(new WorkGroup("Đồ án CNPM", "Mô tả cũ"));
 		this.groupMemberRepository.save(new GroupMember(group, this.leaderA, GroupRole.LEADER));
 		this.groupMemberRepository.save(new GroupMember(group, this.memberB, GroupRole.MEMBER));
 		this.groupMemberRepository.save(new GroupMember(group, this.memberC, GroupRole.MEMBER));
@@ -93,6 +98,33 @@ class GroupRoleTransferConcurrencyTests {
 		this.groupMemberRepository.deleteAllInBatch();
 		this.workGroupRepository.deleteAllInBatch();
 		this.userRepository.deleteAllInBatch();
+	}
+
+	/**
+	 * Hai lần sửa nhóm cùng lúc, mỗi lần chỉ gửi một trường. Lần thứ hai phải chờ lần thứ nhất commit rồi mới đọc
+	 * nhóm, nên trường nó không gửi giữ giá trị lần thứ nhất vừa lưu, không bị ghi đè về giá trị cũ.
+	 */
+	@Test
+	void concurrentUpdatesOfDifferentFieldsKeepBothChanges() throws Exception {
+		CountDownLatch release = new CountDownLatch(1);
+		Future<?> renaming = runInHeldTransaction(() -> this.groupService.updateGroup(this.leaderA.getId(),
+				this.groupId, new UpdateGroupRequest(true, "Tên mới", false, null)), release);
+
+		Future<GroupResponse> describing = this.executor.submit(() -> this.groupService.updateGroup(
+				this.leaderA.getId(), this.groupId, new UpdateGroupRequest(false, null, true, "Mô tả mới")));
+		assertThatThrownBy(() -> describing.get(BLOCKED_CHECK_MILLIS, TimeUnit.MILLISECONDS))
+			.isInstanceOf(TimeoutException.class);
+
+		release.countDown();
+		renaming.get(10, TimeUnit.SECONDS);
+		GroupResponse response = describing.get(10, TimeUnit.SECONDS);
+		assertThat(response.name()).isEqualTo("Tên mới");
+		assertThat(response.description()).isEqualTo("Mô tả mới");
+
+		assertThat(this.jdbcTemplate.queryForMap("SELECT name, description FROM work_groups WHERE id = ?",
+				this.groupId))
+			.containsEntry("name", "Tên mới")
+			.containsEntry("description", "Mô tả mới");
 	}
 
 	/**

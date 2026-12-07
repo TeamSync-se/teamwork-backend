@@ -240,6 +240,8 @@ Giới hạn giống khi tạo nhóm (mục 2). Bộ đếm ký tự của ô m�
 
 Trả nhóm sau khi sửa theo dạng ở mục 1, với `myRole` là `"LEADER"`. Mọi thành viên thấy tên và mô tả mới ngay ở `GET /api/groups` và `GET /api/groups/{groupId}`.
 
+Hai lần sửa cùng một nhóm gửi gần như cùng lúc, ví dụ từ hai tab, được xử lý lần lượt. Trường mà lần sau không gửi giữ giá trị lần trước vừa lưu, không bị ghi đè về giá trị cũ.
+
 ### Lỗi
 
 Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người gọi có thuộc nhóm không (`404`), rồi có phải Trưởng nhóm không (`403`).

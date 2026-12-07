@@ -84,7 +84,8 @@ public class GroupService {
 	@Transactional
 	public GroupResponse updateGroup(Long userId, Long groupId, UpdateGroupRequest request) {
 		this.groupAccessService.requireRole(groupId, userId, GroupRole.LEADER);
-		WorkGroup group = this.workGroupRepository.findById(groupId)
+		// Khóa dòng nhóm trước khi đọc: hai lần sửa cùng lúc chạy lần lượt, nên trường không gửi giữ giá trị mới nhất
+		WorkGroup group = this.workGroupRepository.findByIdForUpdate(groupId)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, GROUP_NOT_FOUND_MESSAGE));
 		group.updateInfo(request.nameProvided() ? request.name() : group.getName(),
 				request.descriptionProvided() ? request.description() : group.getDescription());
