@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API lời mời vào nhóm, theo mục 5 đến 8 của {@code docs/api/groups.md}. Cần đăng nhập.
+ * API lời mời vào nhóm, theo mục 7 đến 10 của {@code docs/api/groups.md}. Cần đăng nhập.
  */
 @RestController
 public class InvitationController {

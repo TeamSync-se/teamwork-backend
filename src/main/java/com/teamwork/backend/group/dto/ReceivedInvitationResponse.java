@@ -7,7 +7,7 @@ import com.teamwork.backend.group.WorkGroup;
 import com.teamwork.backend.user.User;
 
 /**
- * Một lời mời đang chờ, nhìn từ phía người được mời, theo mục 6 của {@code docs/api/groups.md} (màn hình 2.3).
+ * Một lời mời đang chờ, nhìn từ phía người được mời, theo mục 8 của {@code docs/api/groups.md} (màn hình 2.3).
  */
 public record ReceivedInvitationResponse(Long id, GroupSummary group, InviterSummary inviter, Instant sentAt) {
 

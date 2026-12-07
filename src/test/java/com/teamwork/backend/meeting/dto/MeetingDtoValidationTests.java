@@ -139,6 +139,37 @@ class MeetingDtoValidationTests {
 			.isInstanceOf(RuntimeException.class);
 	}
 
+	@Test
+	void submitVotesRequestAllowsEmptyListAndRejectsNullListOrNullElements() {
+		assertNoViolations(new SubmitVotesRequest(List.of()));
+		assertNoViolations(new SubmitVotesRequest(List.of(101L, 102L)));
+
+		assertSingleViolation(new SubmitVotesRequest(null), "selectedSlotIds",
+				"Danh sách khung giờ bình chọn không được để trống");
+		assertSingleViolation(new SubmitVotesRequest(Arrays.asList(101L, null)), "selectedSlotIds[1]",
+				"ID khung giờ bình chọn không được để trống");
+
+		SubmitVotesResponse response = new SubmitVotesResponse(10L, List.of(101L, 102L));
+		JsonNode tree = JSON_MAPPER.readTree(JSON_MAPPER.writeValueAsString(response));
+		assertThat(tree.size()).isEqualTo(2);
+		assertThat(tree.get("meetingId").asLong()).isEqualTo(10L);
+		assertThat(tree.get("selectedSlotIds").size()).isEqualTo(2);
+
+		SubmitVotesRequest parsedValid = JSON_MAPPER.readValue("{\"selectedSlotIds\":[101,102]}",
+				SubmitVotesRequest.class);
+		assertThat(parsedValid.selectedSlotIds()).containsExactly(101L, 102L);
+
+		SubmitVotesRequest parsedWithNull = JSON_MAPPER.readValue("{\"selectedSlotIds\":[101,null]}",
+				SubmitVotesRequest.class);
+		assertSingleViolation(parsedWithNull, "selectedSlotIds[1]", "ID khung giờ bình chọn không được để trống");
+
+		for (String badJson : List.of("{\"selectedSlotIds\":[\"101\"]}", "{\"selectedSlotIds\":[101.5]}",
+				"{\"selectedSlotIds\":[true]}", "{\"selectedSlotIds\":101}")) {
+			assertThatThrownBy(() -> JSON_MAPPER.readValue(badJson, SubmitVotesRequest.class))
+				.isInstanceOf(RuntimeException.class);
+		}
+	}
+
 	private static <T> void assertNoViolations(T target) {
 		BeanPropertyBindingResult errors = new BeanPropertyBindingResult(target, target.getClass().getSimpleName());
 		validator.validate(target, errors);

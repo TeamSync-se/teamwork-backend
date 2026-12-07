@@ -1,7 +1,7 @@
-# Hợp đồng API: đăng ký và đăng nhập
+# Hợp đồng API: đăng ký, đăng nhập và thông tin cá nhân
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue:** #8 Đăng ký, #9 Đăng nhập. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký.
+> **Issue:** #8 Đăng ký, #9 Đăng nhập, #10 Thông tin cá nhân. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký, 1.3 Thông tin cá nhân, 1.4 Chỉnh sửa thông tin cá nhân.
 > Các quy ước chung (định dạng lỗi, cách gửi token, định dạng thời điểm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Cần đăng nhập |
@@ -9,6 +9,7 @@
 | `POST /api/auth/register` | Tạo tài khoản mới | Không |
 | `POST /api/auth/login` | Đăng nhập, nhận token | Không |
 | `GET /api/users/me` | Lấy thông tin người đang đăng nhập | Có |
+| `PATCH /api/users/me` | Sửa họ tên của người đang đăng nhập | Có |
 
 ## 1. Đăng ký: `POST /api/auth/register`
 
@@ -126,11 +127,15 @@ Ví dụ lỗi `409`:
 
 Sai email và sai mật khẩu trả **cùng một** thông điệp, để người ngoài không dò được email nào đã có tài khoản.
 
-## 3. Người đang đăng nhập: `GET /api/users/me`
+## 3. Thông tin cá nhân
 
-Gửi kèm header `Authorization: Bearer <accessToken>`, không có body.
+Hai API dưới đây luôn làm việc với tài khoản của **người đang đăng nhập**, xác định từ token. Không có API xem hay sửa thông tin của người khác.
 
-### Thành công: `200 OK`
+### 3.1. Xem: `GET /api/users/me`
+
+Dùng cho màn hình 1.3, và để lấy họ tên sau khi đăng nhập. Gửi kèm header `Authorization: Bearer <accessToken>`, không có body.
+
+#### Thành công: `200 OK`
 
 ```json
 {
@@ -141,13 +146,73 @@ Gửi kèm header `Authorization: Bearer <accessToken>`, không có body.
 }
 ```
 
-Issue #10 (xem và cập nhật thông tin cá nhân) có thể thêm trường vào response này, theo quy tắc "thêm trường không cần báo trước" ở mục 8 của [conventions.md](conventions.md).
+Chưa có ảnh đại diện: frontend hiện chữ cái đầu của họ tên. Khi làm ảnh đại diện (issue riêng, sau #18), backend sẽ thêm trường vào response này theo quy tắc "thêm trường không cần báo trước" ở mục 8 của [conventions.md](conventions.md).
 
-### Lỗi
+#### Lỗi
 
 | HTTP | `code` | Khi nào |
 |---|---|---|
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn (UC02 kịch bản 4b) |
+
+### 3.2. Sửa: `PATCH /api/users/me`
+
+Dùng cho màn hình 1.4 (FR-03, UC02 kịch bản 5a). Gửi kèm header `Authorization: Bearer <accessToken>` và `Content-Type: application/json`.
+
+#### Gửi lên
+
+```json
+{
+  "fullName": "Nguyễn Văn An"
+}
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `fullName` | Có | Giống khi đăng ký: không được chỉ có khoảng trắng; tối đa 100 ký tự. Backend bỏ khoảng trắng ở hai đầu |
+
+- Chỉ **họ tên** được sửa. Email cố định (màn hình 1.4: "Email tài khoản không thể tự thay đổi"). Đổi mật khẩu là API riêng (#36).
+- Trường khác gửi kèm, như `email`, `password` hay `id`, bị bỏ qua và không báo lỗi.
+
+#### Thành công: `200 OK`
+
+Trả thông tin tài khoản sau khi sửa, cùng dạng với `GET /api/users/me`:
+
+```json
+{
+  "id": 1,
+  "fullName": "Nguyễn Văn An",
+  "email": "a@example.com",
+  "createdAt": "2026-11-13T08:30:00Z"
+}
+```
+
+Token đang dùng vẫn hợp lệ, không cần đăng nhập lại. Frontend dùng luôn response này để cập nhật họ tên đang hiển thị (ví dụ góc trên bên phải), không cần gọi lại `GET /api/users/me`.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | Họ tên trống, chỉ có khoảng trắng hoặc quá 100 ký tự | Lỗi trong `errors` dưới ô họ tên |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn (UC02 kịch bản 4b) | Chuyển về trang Đăng nhập |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
+
+Ví dụ lỗi `400`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Dữ liệu không hợp lệ",
+  "instance": "/api/users/me",
+  "code": "VALIDATION_ERROR",
+  "timestamp": "2026-11-13T08:30:00Z",
+  "errors": [
+    { "field": "fullName", "message": "Họ tên không được để trống" }
+  ]
+}
+```
 
 ## 4. Luồng sử dụng phía frontend
 
@@ -158,8 +223,11 @@ Issue #10 (xem và cập nhật thông tin cá nhân) có thể thêm trường 
 2. **Đăng nhập (màn hình 1.1):** gọi `POST /api/auth/login`.
    - `200`: lưu token theo mục 5, gọi `GET /api/users/me` để lấy họ tên, rồi vào Dashboard.
    - `401` với mã `INVALID_CREDENTIALS`: hiện `detail` trên form, giữ nguyên email đã nhập.
-3. **Các API khác:** luôn gửi header `Authorization`. Nhận `401` thì xóa token và chuyển về trang Đăng nhập.
-4. **Đăng xuất:** frontend xóa token. Backend không có API đăng xuất, vì token không lưu trạng thái ở phía backend.
+3. **Thông tin cá nhân (màn hình 1.3, 1.4):** gọi `GET /api/users/me` để hiển thị; khi nhấn "Lưu thay đổi" thì gọi `PATCH /api/users/me`.
+   - `200`: cập nhật họ tên đang hiển thị theo response, quay lại màn hình Thông tin cá nhân.
+   - `400` với mã `VALIDATION_ERROR`: hiện lỗi dưới ô họ tên theo `errors[].field`.
+4. **Các API khác:** luôn gửi header `Authorization`. Nhận `401` thì xóa token và chuyển về trang Đăng nhập.
+5. **Đăng xuất:** frontend xóa token. Backend không có API đăng xuất, vì token không lưu trạng thái ở phía backend.
 
 `401` ở API đăng nhập nghĩa là **sai thông tin đăng nhập**, nên hiện thông báo trên form. `401` ở mọi API khác nghĩa là **phiên đã hết**, nên chuyển về trang Đăng nhập. Frontend phân biệt hai trường hợp bằng `code`.
 

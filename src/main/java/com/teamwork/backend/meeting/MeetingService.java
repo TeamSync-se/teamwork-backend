@@ -18,9 +18,12 @@ import java.util.stream.Collectors;
 
 import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.error.BusinessException;
+import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
+import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
+import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
 import com.teamwork.backend.meeting.dto.TimeSlotResponse;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
@@ -44,6 +47,8 @@ public class MeetingService {
 
 	private final MeetingParticipantRepository meetingParticipantRepository;
 
+	private final MeetingVoteRepository meetingVoteRepository;
+
 	private final UserRepository userRepository;
 
 	private final GroupAccessService groupAccessService;
@@ -53,11 +58,13 @@ public class MeetingService {
 	private final Clock clock;
 
 	public MeetingService(MeetingRepository meetingRepository, MeetingTimeSlotRepository meetingTimeSlotRepository,
-			MeetingParticipantRepository meetingParticipantRepository, UserRepository userRepository,
-			GroupAccessService groupAccessService, ApplicationEventPublisher eventPublisher, Clock clock) {
+			MeetingParticipantRepository meetingParticipantRepository, MeetingVoteRepository meetingVoteRepository,
+			UserRepository userRepository, GroupAccessService groupAccessService,
+			ApplicationEventPublisher eventPublisher, Clock clock) {
 		this.meetingRepository = meetingRepository;
 		this.meetingTimeSlotRepository = meetingTimeSlotRepository;
 		this.meetingParticipantRepository = meetingParticipantRepository;
+		this.meetingVoteRepository = meetingVoteRepository;
 		this.userRepository = userRepository;
 		this.groupAccessService = groupAccessService;
 		this.eventPublisher = eventPublisher;
@@ -111,6 +118,53 @@ public class MeetingService {
 		}
 
 		return buildDetailResponse(meeting, currentUserId, participantIds, orderedSlots, usersById);
+	}
+
+	/**
+	 * Ghi nhận, cập nhật hoặc hủy bình chọn khung giờ họp của thành viên được mời (UC14, #28).
+	 */
+	@Transactional
+	public SubmitVotesResponse submitVotes(Long groupId, Long meetingId, Long currentUserId,
+			SubmitVotesRequest request) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+
+		Meeting meeting = this.meetingRepository.findByIdAndGroupIdForUpdate(meetingId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy cuộc họp"));
+
+		if (!this.meetingParticipantRepository.existsByMeetingIdAndUserId(meetingId, currentUserId)) {
+			throw new BusinessException(CommonErrorCode.FORBIDDEN,
+					"Bạn không nằm trong danh sách tham gia cuộc họp này");
+		}
+
+		if (meeting.getStatus() == MeetingStatus.CONFIRMED) {
+			throw new BusinessException(MeetingErrorCode.MEETING_ALREADY_CONFIRMED);
+		}
+
+		List<MeetingTimeSlot> meetingSlots = this.meetingTimeSlotRepository
+			.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meetingId);
+
+		Set<Long> uniqueSlotIds = new LinkedHashSet<>(request.selectedSlotIds());
+		List<Long> orderedSelectedSlotIds = meetingSlots.stream()
+			.map(MeetingTimeSlot::getId)
+			.filter(uniqueSlotIds::contains)
+			.toList();
+		if (orderedSelectedSlotIds.size() != uniqueSlotIds.size()) {
+			throw new BusinessException(MeetingErrorCode.INVALID_SLOT_SELECTION);
+		}
+
+		List<Long> allSlotIds = meetingSlots.stream().map(MeetingTimeSlot::getId).toList();
+		if (!allSlotIds.isEmpty()) {
+			this.meetingVoteRepository.deleteByUserIdAndSlotIdIn(currentUserId, allSlotIds);
+		}
+
+		if (!orderedSelectedSlotIds.isEmpty()) {
+			Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.MICROS);
+			this.meetingVoteRepository.saveAll(orderedSelectedSlotIds.stream()
+				.map((slotId) -> new MeetingVote(slotId, currentUserId, now))
+				.toList());
+		}
+
+		return new SubmitVotesResponse(meetingId, orderedSelectedSlotIds);
 	}
 
 	private static List<NormalizedSlot> validateAndNormalizeSlots(List<TimeSlotRequest> slotRequests, Instant now) {

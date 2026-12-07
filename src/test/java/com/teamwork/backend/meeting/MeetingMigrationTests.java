@@ -51,6 +51,9 @@ class MeetingMigrationTests {
 	private MeetingParticipantRepository participantRepository;
 
 	@Autowired
+	private MeetingVoteRepository voteRepository;
+
+	@Autowired
 	private WorkGroupRepository workGroupRepository;
 
 	@Autowired
@@ -87,6 +90,7 @@ class MeetingMigrationTests {
 	}
 
 	private void deleteAllData() {
+		this.voteRepository.deleteAllInBatch();
 		this.meetingRepository.deleteAllInBatch();
 		this.groupMemberRepository.deleteAllInBatch();
 		this.workGroupRepository.deleteAllInBatch();
@@ -95,7 +99,8 @@ class MeetingMigrationTests {
 
 	@Test
 	void createsExpectedColumnTypesAndIndexes() {
-		for (String table : new String[] { "meetings", "meeting_participants", "meeting_time_slots" }) {
+		for (String table : new String[] { "meetings", "meeting_participants", "meeting_time_slots",
+				"meeting_votes" }) {
 			Boolean exists = this.jdbcTemplate.queryForObject(
 					"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = ?)", Boolean.class,
 					table);
@@ -108,7 +113,8 @@ class MeetingMigrationTests {
 		assertThat(descriptionType).isEqualTo("text");
 
 		for (String[] col : new String[][] { { "meetings", "created_at" }, { "meetings", "updated_at" },
-				{ "meeting_time_slots", "start_time" }, { "meeting_time_slots", "end_time" } }) {
+				{ "meeting_time_slots", "start_time" }, { "meeting_time_slots", "end_time" },
+				{ "meeting_votes", "created_at" } }) {
 			String dataType = this.jdbcTemplate.queryForObject(
 					"SELECT data_type FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
 					String.class, col[0], col[1]);
@@ -117,9 +123,10 @@ class MeetingMigrationTests {
 		}
 
 		List<String> indexes = this.jdbcTemplate.queryForList(
-				"SELECT indexname FROM pg_indexes WHERE tablename IN ('meetings', 'meeting_participants')",
+				"SELECT indexname FROM pg_indexes WHERE tablename IN ('meetings', 'meeting_participants', 'meeting_votes')",
 				String.class);
-		assertThat(indexes).contains("idx_meetings_group_status", "idx_meeting_participants_user_id");
+		assertThat(indexes).contains("idx_meetings_group_status", "idx_meeting_participants_user_id",
+				"idx_meeting_votes_user_id");
 	}
 
 	@Test
@@ -206,6 +213,56 @@ class MeetingMigrationTests {
 		assertThat(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(cascadedMeeting.getId()))
 			.isEmpty();
 		assertThat(this.participantRepository.findByMeetingId(cascadedMeeting.getId())).isEmpty();
+	}
+
+	@Test
+	void enforcesMeetingVoteUniqueAndForeignKeyConstraintsAndCascadeDeletes() {
+		Instant now = Instant.parse("2026-11-28T07:00:00Z");
+		Instant start = now.plus(1, ChronoUnit.HOURS);
+		Instant end = now.plus(2, ChronoUnit.HOURS);
+
+		Meeting meeting = this.meetingRepository
+			.saveAndFlush(new Meeting(this.group.getId(), this.creator.getId(), "Họp bình chọn", null, null, now));
+		MeetingTimeSlot slot = this.slotRepository.saveAndFlush(new MeetingTimeSlot(meeting.getId(), start, end));
+
+		this.voteRepository.saveAndFlush(new MeetingVote(slot.getId(), this.creator.getId(), now));
+
+		// Trùng (slot_id, user_id) bị uq_meeting_votes_slot_user chặn
+		assertThatThrownBy(() -> this.voteRepository
+			.saveAndFlush(new MeetingVote(slot.getId(), this.creator.getId(), now)))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.cause()
+			.isInstanceOfSatisfying(ConstraintViolationException.class, (ex) -> assertThat(ex.getConstraintName())
+				.isEqualTo(MeetingVote.UNIQUE_SLOT_USER_CONSTRAINT));
+
+		// slot_id không tồn tại bị khóa ngoại chặn
+		assertThatThrownBy(() -> this.voteRepository
+			.saveAndFlush(new MeetingVote(slot.getId() + 9999L, this.creator.getId(), now)))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// user_id không tồn tại bị khóa ngoại chặn
+		assertThatThrownBy(() -> this.voteRepository
+			.saveAndFlush(new MeetingVote(slot.getId(), this.creator.getId() + 9999L, now)))
+			.isInstanceOf(DataIntegrityViolationException.class);
+
+		// Xóa cuộc họp phải cascade sạch meeting_votes
+		this.meetingRepository.deleteById(meeting.getId());
+		this.meetingRepository.flush();
+		assertThat(this.voteRepository.findByUserIdAndSlotIdIn(this.creator.getId(), List.of(slot.getId()))).isEmpty();
+
+		// Xóa nhóm chứa cuộc họp có phiếu bầu phải cascade sạch meeting_votes
+		WorkGroup groupToDelete = this.workGroupRepository.saveAndFlush(new WorkGroup("Nhóm xóa phiếu", null));
+		Meeting cascadedMeeting = this.meetingRepository
+			.saveAndFlush(new Meeting(groupToDelete.getId(), this.creator.getId(), "Họp cascade phiếu", null, null,
+					now));
+		MeetingTimeSlot cascadedSlot = this.slotRepository
+			.saveAndFlush(new MeetingTimeSlot(cascadedMeeting.getId(), start, end));
+		this.voteRepository.saveAndFlush(new MeetingVote(cascadedSlot.getId(), this.creator.getId(), now));
+
+		this.workGroupRepository.deleteById(groupToDelete.getId());
+		this.workGroupRepository.flush();
+		assertThat(this.voteRepository.findByUserIdAndSlotIdIn(this.creator.getId(), List.of(cascadedSlot.getId())))
+			.isEmpty();
 	}
 
 }

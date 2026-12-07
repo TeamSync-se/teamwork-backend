@@ -16,7 +16,13 @@ public enum GroupErrorCode implements ErrorCode {
 	INVITATION_ALREADY_PENDING(HttpStatus.CONFLICT, "Người này đang có lời mời chờ xác nhận trong nhóm"),
 
 	/** Lời mời đã được chấp nhận hoặc từ chối, nên không phản hồi được nữa (#13). */
-	INVITATION_NOT_PENDING(HttpStatus.CONFLICT, "Lời mời đã được xử lý trước đó");
+	INVITATION_NOT_PENDING(HttpStatus.CONFLICT, "Lời mời đã được xử lý trước đó"),
+
+	/**
+	 * Loại bỏ người có vai trò Trưởng nhóm, kể cả Trưởng nhóm tự loại chính mình (#14), để nhóm luôn còn Trưởng
+	 * nhóm.
+	 */
+	CANNOT_REMOVE_LEADER(HttpStatus.CONFLICT, "Không thể loại bỏ Trưởng nhóm khỏi nhóm");
 
 	private final HttpStatus status;
 
