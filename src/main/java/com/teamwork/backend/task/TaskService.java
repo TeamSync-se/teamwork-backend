@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Nghiệp vụ tạo và cập nhật thông tin nhiệm vụ của nhóm (issue #20, UC10).
+ * Nghiệp vụ tạo, chỉnh sửa và phân công lại nhiệm vụ của nhóm (UC10).
  */
 @Service
 public class TaskService {
@@ -61,11 +61,8 @@ public class TaskService {
 		if (request.dueDate().isBefore(today)) {
 			errors.add(new FieldErrorDetail("dueDate", "Hạn chót không được ở trong quá khứ"));
 		}
-		boolean assigneeIsMember = !this.groupAccessService
-			.filterMemberIds(groupId, List.of(request.assigneeId()))
-			.isEmpty();
-		if (!assigneeIsMember) {
-			errors.add(new FieldErrorDetail("assigneeId", "Người phụ trách phải là thành viên của nhóm"));
+		if (!isCurrentMember(groupId, request.assigneeId())) {
+			errors.add(invalidAssignee());
 		}
 		if (!errors.isEmpty()) {
 			throw new FieldValidationException(errors);
@@ -84,16 +81,7 @@ public class TaskService {
 	 */
 	@Transactional
 	public TaskDetailResponse updateTask(Long groupId, Long taskId, Long currentUserId, UpdateTaskRequest request) {
-		GroupMembership membership = this.groupAccessService.requireMember(groupId, currentUserId);
-		if (!membership.isLeader()) {
-			// Kiểm tra tồn tại không khóa dòng trước khi từ chối quyền để giữ thứ tự 404 -> 403 và tránh MEMBER chiếm khóa
-			if (this.taskRepository.findByIdAndGroupId(taskId, groupId).isEmpty()) {
-				throw new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ");
-			}
-			throw new BusinessException(CommonErrorCode.FORBIDDEN, "Chỉ Trưởng nhóm được thực hiện thao tác này");
-		}
-		Task task = this.taskRepository.findByIdAndGroupIdForUpdate(taskId, groupId)
-			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
+		Task task = requireTaskForLeaderUpdate(groupId, taskId, currentUserId);
 
 		if (request.dueDateProvided()) {
 			LocalDate today = LocalDate.now(this.clock);
@@ -110,6 +98,39 @@ public class TaskService {
 		task.updateDetails(nextTitle, nextDescription, nextDueDate, now);
 		Task saved = this.taskRepository.save(task);
 		return toDetailResponse(saved);
+	}
+
+	@Transactional
+	public TaskDetailResponse reassignTask(Long groupId, Long taskId, Long currentUserId, Long assigneeId) {
+		Task task = requireTaskForLeaderUpdate(groupId, taskId, currentUserId);
+		if (!isCurrentMember(groupId, assigneeId)) {
+			throw new FieldValidationException(List.of(invalidAssignee()));
+		}
+		if (!task.getAssigneeId().equals(assigneeId)) {
+			task.reassignTo(assigneeId, this.clock.instant());
+		}
+		return toDetailResponse(task);
+	}
+
+	private boolean isCurrentMember(Long groupId, Long userId) {
+		return !this.groupAccessService.filterMemberIds(groupId, List.of(userId)).isEmpty();
+	}
+
+	private static FieldErrorDetail invalidAssignee() {
+		return new FieldErrorDetail("assigneeId", "Người phụ trách phải là thành viên của nhóm");
+	}
+
+	private Task requireTaskForLeaderUpdate(Long groupId, Long taskId, Long currentUserId) {
+		GroupMembership membership = this.groupAccessService.requireMember(groupId, currentUserId);
+		if (!membership.isLeader()) {
+			// Kiểm tra tồn tại không khóa dòng trước khi từ chối quyền để giữ thứ tự 404 -> 403 và tránh MEMBER chiếm khóa
+			if (this.taskRepository.findByIdAndGroupId(taskId, groupId).isEmpty()) {
+				throw new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ");
+			}
+			throw new BusinessException(CommonErrorCode.FORBIDDEN, "Chỉ Trưởng nhóm được thực hiện thao tác này");
+		}
+		return this.taskRepository.findByIdAndGroupIdForUpdate(taskId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
 	}
 
 	private TaskDetailResponse toDetailResponse(Task task) {

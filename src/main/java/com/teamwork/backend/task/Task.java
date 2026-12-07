@@ -91,6 +91,12 @@ public class Task {
 		this.updatedAt = now.truncatedTo(ChronoUnit.MICROS);
 	}
 
+	void reassignTo(Long assigneeId, Instant now) {
+		this.assigneeId = assigneeId;
+		Instant timestamp = now.truncatedTo(ChronoUnit.MICROS);
+		this.updatedAt = timestamp.isAfter(this.updatedAt) ? timestamp : this.updatedAt.plus(1, ChronoUnit.MICROS);
+	}
+
 	public Long getId() {
 		return this.id;
 	}
