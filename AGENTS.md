@@ -7,6 +7,7 @@ Trước khi viết code cho một issue, **bắt buộc** đọc:
 2. `docs/huong-dan-dong-gop.md`: quy trình làm issue, quy ước code, những gì AI không được làm.
 3. `docs/review-checklist.md`: những gì người review sẽ kiểm tra.
 4. Chỉ phần Use Case và prototype được ghi trong issue (ví dụ UC01, màn hình 1.2) trong `docs/requirements/PA02.md`; không đọc toàn bộ PA02.
+5. Issue có thêm hoặc sửa bảng: chỉ đặc tả của bảng đó ở mục 4.2 của `docs/requirements/PA03.md` (ví dụ 4.2.4 `invitations`); không đọc toàn bộ PA03.
 
 Quy tắc không được vi phạm:
 - Không bắt đầu viết code khi issue còn nhãn `chua-co-AC`.

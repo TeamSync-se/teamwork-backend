@@ -39,7 +39,7 @@ Thiếu một trong các mục trên thì trả PR lại cho người mở, chư
 
 - [ ] Thay đổi CSDL bằng file migration mới, đặt tên theo quy ước ở mục 4 của [huong-dan-dong-gop.md](huong-dan-dong-gop.md)
 - [ ] **Không sửa** file migration đã merge vào `main`
-- [ ] Tên bảng, cột khớp ERD; có khóa ngoại và ràng buộc cần thiết
+- [ ] Tên bảng, cột, kiểu dữ liệu, khóa ngoại và ràng buộc khớp đặc tả ở mục 4.2 của [PA03.md](requirements/PA03.md#muc-4-2); chỗ cố ý làm khác PA03 đã ghi kèm lý do trong mô tả PR
 - [ ] Thao tác ghi nhiều bảng nằm trong cùng một giao dịch
 
 ## 5. Kiểm thử

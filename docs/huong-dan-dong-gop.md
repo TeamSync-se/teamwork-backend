@@ -16,8 +16,9 @@ File này thống nhất cách cả nhóm làm việc, kể cả khi code do AI 
 | Mỗi lần làm issue | Chính issue đó (Phụ thuộc, Description, Acceptance Criteria, Solution) |
 | Mỗi lần làm issue | File này và [review-checklist.md](review-checklist.md) |
 | Mỗi lần làm issue | Chỉ phần Use Case và màn hình prototype ghi trong issue ([PA02.md](requirements/PA02.md)), không đọc toàn bộ file |
-| Lần đầu tham gia | [README.md](../README.md), các quy định QĐ01 đến QĐ09 ([PA01.md](requirements/PA01.md)), mục 2.5 và 3.2.2 của PA02 |
-| Khi đã có | `docs/api/conventions.md`, hợp đồng API của phân hệ, ERD, [hướng dẫn kiểm tra quyền nhóm](kiem-tra-quyen-nhom.md) |
+| Issue có thêm hoặc sửa bảng | Chỉ đặc tả của bảng đó ở [mục 4.2 của PA03](requirements/PA03.md#muc-4-2), không đọc toàn bộ file |
+| Lần đầu tham gia | [README.md](../README.md), các quy định QĐ01 đến QĐ09 ([PA01.md](requirements/PA01.md)), mục 2.5 và 3.2.2 của PA02, mục 3.2 (kiến trúc) và 4.1 (quy ước và sơ đồ dữ liệu) của [PA03.md](requirements/PA03.md) |
+| Khi đã có | `docs/api/conventions.md`, hợp đồng API của phân hệ, [hướng dẫn kiểm tra quyền nhóm](kiem-tra-quyen-nhom.md) |
 
 ## 3. Quy trình làm một issue
 
@@ -27,9 +28,9 @@ Cột **Ai** cho biết bước đó người làm hay giao cho AI làm.
 |---|---|---|
 | 1 | Nhận issue: tự gán mình vào **Assignees** | Người |
 | 2 | Kiểm tra mục **Phụ thuộc**: phụ thuộc cứng phải đã đóng mới chạy thử được. Chưa đóng thì chỉ làm phần không cần chúng, hoặc báo người làm issue đó | Người |
-| 3 | Issue còn nhãn `chua-co-AC`: viết Acceptance Criteria từ Use Case trong PA02 (AI có thể soạn nháp), nhờ một bạn đọc lại, rồi gỡ nhãn. **Chưa gỡ nhãn thì chưa được viết code** | Người, AI hỗ trợ |
+| 3 | Issue còn nhãn `chua-co-AC`: viết Acceptance Criteria từ Use Case trong PA02 và đối chiếu với bảng liên quan ở mục 4.2 của PA03 (AI có thể soạn nháp), nhờ một bạn đọc lại, rồi gỡ nhãn. **Chưa gỡ nhãn thì chưa được viết code** | Người, AI hỗ trợ |
 | 4 | Issue có API mới: chốt hợp đồng API với frontend trước | Người |
-| 5 | Đọc tài liệu ở mục 2 và **trình bày kế hoạch**: file sẽ tạo hoặc sửa, migration, API, test, ứng với từng dòng Acceptance Criteria | AI |
+| 5 | Đọc tài liệu ở mục 2 và **trình bày kế hoạch**: file sẽ tạo hoặc sửa, migration, API, test, ứng với từng dòng Acceptance Criteria; nêu chỗ Acceptance Criteria lệch PA03 nếu có | AI |
 | 6 | **Duyệt kế hoạch** trước khi cho viết code | Người |
 | 7 | Tạo nhánh từ `main` mới nhất, viết code và test theo mục 4, chạy `./mvnw test` | AI |
 | 8 | Đọc lại toàn bộ thay đổi, chạy thử ứng dụng và gọi thử API | Người |
@@ -97,7 +98,9 @@ Trong mỗi package: entity `Xxx`, `XxxRepository`, `XxxService`, `XxxController
 - Mọi thay đổi CSDL bằng file migration Flyway trong `src/main/resources/db/migration/`.
 - Tên file đánh số theo thời gian tạo, để ba người làm song song không bị trùng: `V<yyyyMMddHHmm>__<mo_ta>.sql`, ví dụ `V202611121430__create_work_groups.sql`. File `V1__create_users_table.sql` có sẵn giữ nguyên.
 - **Không sửa** file migration đã merge vào `main`; cần đổi thì tạo file mới.
-- Tên bảng và cột viết `snake_case`, tên bảng số nhiều.
+- Tên bảng, cột, kiểu dữ liệu và ràng buộc theo đặc tả ở [mục 4.2 của PA03](requirements/PA03.md#muc-4-2). Quy ước chung (tên `snake_case`, bảng số nhiều, khóa chính `BIGSERIAL`, giá trị liệt kê dùng `CHECK` viết in hoa, thời điểm dùng `TIMESTAMPTZ` trừ ba bảng tạo từ đầu dự án) nằm ở mục 4.1 của PA03.
+- Acceptance Criteria lệch PA03: tên bảng và cột theo PA03, hành vi nghiệp vụ theo Acceptance Criteria. Chỗ cố ý làm khác PA03 (bỏ hoặc hoãn cột, đổi ràng buộc) phải ghi kèm lý do trong mô tả PR, ví dụ #13 hoãn cột `expires_at` của `invitations` sang #35.
+- `PA03.md` là bản thiết kế đã nộp, giữ nguyên, không sửa cho khớp code.
 - Trên máy cá nhân, nếu Flyway báo lỗi thứ tự migration sau khi `git pull`, chạy `docker compose down -v` rồi `docker compose up -d` để tạo lại CSDL (mất dữ liệu thử trên máy).
 
 ### Kiểm thử
@@ -123,7 +126,7 @@ Mỗi công cụ AI tự đọc file hướng dẫn của nó khi mở dự án,
 
 **Câu lệnh mẫu để bắt đầu một issue**, dùng được với mọi công cụ:
 
-> Làm issue #8 theo docs/huong-dan-dong-gop.md. Trước khi viết code, đọc issue, review-checklist và Use Case liên quan, rồi trình bày kế hoạch để mình duyệt.
+> Làm issue #8 theo docs/huong-dan-dong-gop.md. Trước khi viết code, đọc issue, review-checklist, Use Case và bảng PA03 liên quan, rồi trình bày kế hoạch để mình duyệt.
 
 Người dùng Claude Code gõ `/lam-issue 8` để chạy đúng quy trình ở mục 3. Khi review, gõ `/review-pr <số PR>`.
 
