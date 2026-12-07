@@ -61,8 +61,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Kiểm thử tích hợp cho API tạo nhiệm vụ ({@code POST /api/groups/{groupId}/tasks}) và sửa thông tin nhiệm vụ
- * ({@code PATCH /api/groups/{groupId}/tasks/{taskId}}) trên PostgreSQL 17, Spring Security và dữ liệu nhóm thật.
+ * Kiểm thử tích hợp cho API tạo nhiệm vụ ({@code POST /api/groups/{groupId}/tasks}), sửa thông tin nhiệm vụ
+ * ({@code PATCH /api/groups/{groupId}/tasks/{taskId}}) và phân công lại người phụ trách
+ * ({@code PATCH /api/groups/{groupId}/tasks/{taskId}/assignee}) trên PostgreSQL 17, Spring Security và dữ liệu nhóm thật.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -712,8 +713,16 @@ class TaskControllerTests {
 			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", patchPath))
 			.andExpect(jsonPath("$.errors").doesNotExist());
 
+		String reassignPath = assigneePath(taskInGroupB);
+		this.mockMvc
+			.perform(patchJson(reassignPath, this.member, assigneeBody(this.leader.getId())))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", reassignPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
 		Task unchanged = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
 		assertThat(unchanged.getTitle()).isEqualTo("Nhiệm vụ nhóm B");
+		assertThat(unchanged.getAssigneeId()).isEqualTo(this.otherGroupLeader.getId());
+		assertThat(unchanged.getUpdatedAt()).isEqualTo(taskInGroupB.getUpdatedAt());
 	}
 
 	@Test
@@ -801,6 +810,8 @@ class TaskControllerTests {
 		return false;
 	}
 
+	// ---------------------------------------------------------------- PATCH /api/groups/{groupId}/tasks/{taskId}/assignee
+
 	private Task taskAssignedToMember() {
 		return this.taskRepository.save(new Task(this.groupA.getId(), "Phân công", "Nội dung", LocalDate.now(this.clock),
 				this.member.getId(), this.leader.getId(), Instant.parse("2026-01-01T00:00:00Z")));
@@ -867,12 +878,13 @@ class TaskControllerTests {
 	void reassignTaskRejectsFormerAssigneeOutsiderAndUnknownUser() throws Exception {
 		Task task = taskAssignedToMember();
 		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		String path = assigneePath(task);
 		for (Long userId : new Long[] { this.member.getId(), this.otherGroupLeader.getId(), Long.MAX_VALUE }) {
-			this.mockMvc.perform(patchJson(assigneePath(task), this.leader, assigneeBody(userId)))
-				.andExpect(status().isBadRequest())
-				.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
-				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-				.andExpect(jsonPath("$.errors[0].field").value("assigneeId"));
+			this.mockMvc.perform(patchJson(path, this.leader, assigneeBody(userId)))
+				.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+				.andExpect(jsonPath("$.errors", hasSize(1)))
+				.andExpect(jsonPath("$.errors[0].field").value("assigneeId"))
+				.andExpect(jsonPath("$.errors[0].message").value("Người phụ trách phải là thành viên của nhóm"));
 		}
 		Task unchanged = this.taskRepository.findById(task.getId()).orElseThrow();
 		assertThat(unchanged.getAssigneeId()).isEqualTo(task.getAssigneeId());
@@ -882,32 +894,70 @@ class TaskControllerTests {
 	@Test
 	void reassignTaskChecksAuthenticationGroupTaskThenRole() throws Exception {
 		Task task = taskAssignedToMember();
+		Task taskInGroupB = this.taskRepository.save(new Task(this.groupB.getId(), "Nhiệm vụ nhóm B", null,
+				LocalDate.now(this.clock), this.otherGroupLeader.getId(), this.otherGroupLeader.getId(),
+				Instant.parse("2026-01-01T00:00:00Z")));
 		String path = assigneePath(task);
+		String groupBTaskPath = assigneePath(taskInGroupB);
 		String body = assigneeBody(Long.MAX_VALUE);
+
 		this.mockMvc.perform(patch(path).contentType(MediaType.APPLICATION_JSON).content(body))
-			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path));
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
 		for (String groupPath : new String[] { path, taskPath(Long.MAX_VALUE, task.getId()) + "/assignee" }) {
 			this.mockMvc.perform(patchJson(groupPath, this.outsider, body))
-				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", groupPath));
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", groupPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
 		}
+
+		// Truy cập chéo groupId với payload hợp lệ: MEMBER nhóm A gọi nhóm B và LEADER nhóm B gọi nhóm A đều nhận 404
+		this.mockMvc.perform(patchJson(groupBTaskPath, this.member, assigneeBody(this.leader.getId())))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", groupBTaskPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(patchJson(path, this.otherGroupLeader, assigneeBody(this.leader.getId())))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// Vai trò gắn theo từng nhóm: MEMBER nhóm A trên nhóm A và LEADER nhóm A nhưng là MEMBER trên nhóm B đều nhận 403
 		this.mockMvc.perform(patchJson(path, this.member, body))
-			.andExpectAll(problem(403, "FORBIDDEN", "Chỉ Trưởng nhóm được thực hiện thao tác này", path));
+			.andExpectAll(problem(403, "FORBIDDEN", "Chỉ Trưởng nhóm được thực hiện thao tác này", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(patchJson(groupBTaskPath, this.leader, assigneeBody(this.leader.getId())))
+			.andExpectAll(problem(403, "FORBIDDEN", "Chỉ Trưởng nhóm được thực hiện thao tác này", groupBTaskPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
 		for (String missing : new String[] { taskPath(this.groupA.getId(), Long.MAX_VALUE),
 				taskPath(this.groupB.getId(), task.getId()) }) {
 			String missingPath = missing + "/assignee";
 			this.mockMvc.perform(patchJson(missingPath, this.leader, body))
-				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missingPath));
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missingPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
 		}
+
+		// Thành viên đã rời nhóm gọi lại API của nhóm cũ nhận 404 NOT_FOUND
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		this.mockMvc.perform(patchJson(path, this.member, assigneeBody(this.leader.getId())))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		Task unchangedA = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(unchangedA.getAssigneeId()).isEqualTo(task.getAssigneeId());
+		assertThat(unchangedA.getUpdatedAt()).isEqualTo(task.getUpdatedAt());
+		Task unchangedB = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
+		assertThat(unchangedB.getAssigneeId()).isEqualTo(taskInGroupB.getAssigneeId());
+		assertThat(unchangedB.getUpdatedAt()).isEqualTo(taskInGroupB.getUpdatedAt());
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = { "{}", "{\"assigneeId\":null}" })
 	void reassignTaskRequiresAssigneeBeforeGroupCheck(String body) throws Exception {
-		this.mockMvc.perform(patchJson(assigneePath(taskAssignedToMember()), this.outsider, body))
-			.andExpect(status().isBadRequest())
-			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
-			.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-			.andExpect(jsonPath("$.errors[0].field").value("assigneeId"));
+		String path = assigneePath(taskAssignedToMember());
+		this.mockMvc.perform(patchJson(path, this.outsider, body))
+			.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors", hasSize(1)))
+			.andExpect(jsonPath("$.errors[0].field").value("assigneeId"))
+			.andExpect(jsonPath("$.errors[0].message").value("Người phụ trách không được để trống"));
 	}
 
 	@ParameterizedTest
@@ -915,14 +965,16 @@ class TaskControllerTests {
 	void reassignTaskRejectsMalformedBody(String body) throws Exception {
 		String path = assigneePath(taskAssignedToMember());
 		this.mockMvc.perform(patchJson(path, this.leader, body))
-			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path));
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = { "/api/groups/x/tasks/1/assignee", "/api/groups/1/tasks/x/assignee" })
 	void reassignTaskRejectsInvalidPathIds(String path) throws Exception {
 		this.mockMvc.perform(patchJson(path, this.leader, assigneeBody(this.member.getId())))
-			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path));
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
 	}
 
 	private MockHttpServletRequestBuilder postJson(String path, User actor, String body) {
