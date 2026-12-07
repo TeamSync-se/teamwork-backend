@@ -13,7 +13,14 @@ public enum GroupErrorCode implements ErrorCode {
 	 * Loại bỏ người có vai trò Trưởng nhóm, kể cả Trưởng nhóm tự loại chính mình (#14), để nhóm luôn còn Trưởng
 	 * nhóm.
 	 */
-	CANNOT_REMOVE_LEADER(HttpStatus.CONFLICT, "Không thể loại bỏ Trưởng nhóm khỏi nhóm");
+	CANNOT_REMOVE_LEADER(HttpStatus.CONFLICT, "Không thể loại bỏ Trưởng nhóm khỏi nhóm"),
+
+	/**
+	 * Đặt vai trò {@code MEMBER} cho Trưởng nhóm (#15). Nhóm luôn có đúng một Trưởng nhóm, nên chỉ đổi được bằng
+	 * cách chuyển quyền cho một thành viên khác.
+	 */
+	CANNOT_DEMOTE_LEADER(HttpStatus.CONFLICT,
+			"Trưởng nhóm không thể tự hạ quyền. Hãy chuyển quyền Trưởng nhóm cho một thành viên khác");
 
 	private final HttpStatus status;
 
