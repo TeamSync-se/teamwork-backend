@@ -4,7 +4,7 @@ import jakarta.validation.constraints.Size;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
- * Dữ liệu sửa thông tin nhóm ({@code PATCH /api/groups/{groupId}}), theo mục 7 của {@code docs/api/groups.md}
+ * Dữ liệu sửa thông tin nhóm ({@code PATCH /api/groups/{groupId}}), theo mục 11 của {@code docs/api/groups.md}
  * (#15).
  * <p>
  * Trường không gửi thì giữ nguyên giá trị cũ, nên cần biết trường nào có mặt trong JSON:

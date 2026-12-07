@@ -1,7 +1,6 @@
 package com.teamwork.backend.auth;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,7 +53,7 @@ public class AuthService {
 	 */
 	@Transactional
 	public UserResponse register(RegisterRequest request) {
-		String email = normalizeEmail(request.email());
+		String email = User.normalizeEmail(request.email());
 		if (this.userRepository.existsByEmail(email)) {
 			throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
 		}
@@ -89,7 +88,7 @@ public class AuthService {
 		if (request.password().getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_PASSWORD_BYTES) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
-		Optional<User> user = this.userRepository.findByEmail(normalizeEmail(request.email()));
+		Optional<User> user = this.userRepository.findByEmail(User.normalizeEmail(request.email()));
 		String passwordHash = user.map(User::getPasswordHash).orElse(this.dummyPasswordHash);
 		boolean passwordMatches = this.passwordEncoder.matches(request.password(), passwordHash);
 		if (user.isEmpty() || !passwordMatches) {
@@ -97,10 +96,6 @@ public class AuthService {
 		}
 		Jwt token = this.jwtTokenService.issueAccessToken(user.get());
 		return LoginResponse.bearer(token.getTokenValue(), token.getExpiresAt());
-	}
-
-	private static String normalizeEmail(String email) {
-		return email.strip().toLowerCase(Locale.ROOT);
 	}
 
 	/**

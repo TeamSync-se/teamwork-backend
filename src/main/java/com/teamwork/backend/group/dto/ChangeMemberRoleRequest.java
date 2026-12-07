@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
 /**
- * Vai trò mới của một thành viên, theo mục 8 của {@code docs/api/groups.md} (#15).
+ * Vai trò mới của một thành viên, theo mục 12 của {@code docs/api/groups.md} (#15).
  * <p>
  * {@code role} nhận kiểu chuỗi rồi mới đổi sang {@link GroupRole}: nếu khai báo thẳng kiểu enum, giá trị lạ như
  * {@code "ADMIN"} làm hỏng bước đọc JSON và trả {@code BAD_REQUEST}, thay vì {@code VALIDATION_ERROR} kèm lỗi cho

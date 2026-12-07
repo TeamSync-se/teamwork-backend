@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API xem danh sách, loại bỏ thành viên và đổi vai trò thành viên, theo mục 5, 6 và 8 của
+ * API xem danh sách, loại bỏ thành viên và đổi vai trò thành viên, theo mục 5, 6 và 12 của
  * {@code docs/api/groups.md}. Cần đăng nhập.
  */
 @RestController
