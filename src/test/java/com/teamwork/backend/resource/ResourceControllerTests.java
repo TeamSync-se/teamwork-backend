@@ -3,7 +3,9 @@ package com.teamwork.backend.resource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
@@ -188,13 +190,29 @@ class ResourceControllerTests {
 	}
 
 	@Test
-	void failedPutLeavesDatabaseEmpty() throws Exception {
+	void failedPutKeepsOriginalErrorWhenDeleteAlsoFails() throws Exception {
 		doThrow(S3Exception.builder().statusCode(500).message("test").build(),
 				SdkClientException.create("test")).when(r2).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+		doThrow(SdkClientException.create("Lỗi kết nối khi xóa")).when(r2).deleteObject(any(DeleteObjectRequest.class));
 		for (int status : new int[] { 502, 503 }) {
 			problem(upload(group.getId(), member).file(file("a.pdf", BYTES)), status, "EXTERNAL_SERVICE_ERROR");
 			assertThat(resources.count()).isZero();
 		}
+	}
+
+	@Test
+	void lostPutResponseDeletesStoredObjectAndLeavesDatabaseEmpty() throws Exception {
+		doAnswer(invocation -> {
+			PutObjectRequest put = invocation.getArgument(0);
+			objects.put(put.key(), BYTES);
+			throw SdkClientException.create("Hết thời gian chờ phản hồi sau khi R2 đã lưu tệp");
+		}).when(r2).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+
+		problem(upload(group.getId(), member).file(file("a.pdf", BYTES)), 503, "EXTERNAL_SERVICE_ERROR");
+
+		assertThat(objects).isEmpty();
+		assertThat(resources.count()).isZero();
+		verify(r2).deleteObject(any(DeleteObjectRequest.class));
 	}
 
 	@Test

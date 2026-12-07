@@ -37,8 +37,8 @@ public class ResourceService {
 		this.access.requireMember(groupId, userId);
 		ResourceUpload upload = ResourceUpload.validate(files, description);
 		String key = UUID.randomUUID().toString();
-		this.storage.put(key, upload);
 		try {
+			this.storage.put(key, upload);
 			// Chỉ mở giao dịch sau khi R2 đã nhận tệp. execute trả về sau khi commit.
 			return this.metadataTransaction.execute(status -> {
 				this.access.requireMember(groupId, userId);
@@ -48,6 +48,7 @@ public class ResourceService {
 		}
 		catch (RuntimeException failure) {
 			try {
+				// R2 có thể đã lưu tệp dù phản hồi PUT bị mất.
 				this.storage.delete(key);
 			}
 			catch (RuntimeException cleanupFailure) {
