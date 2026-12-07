@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -254,13 +255,15 @@ class InvitationControllerTests {
 		assertThat(statusOf(secondId)).isEqualTo("PENDING");
 	}
 
-	/** Người đã vào nhóm rồi bị loại (#14) được mời lại. Chưa có API loại thành viên nên xóa thẳng trong CSDL. */
+	/** Người đã vào nhóm rồi bị Trưởng nhóm loại (#14) được mời lại. */
 	@Test
 	void canReinviteAfterRemovedFromGroup() throws Exception {
 		long firstId = inviteVia(this.leader, this.group.getId(), "invitee@example.com");
 		this.mockMvc.perform(respond(this.invitee, firstId, "accept")).andExpect(status().isOk());
-		this.jdbcTemplate.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", this.group.getId(),
-				this.invitee.getId());
+		this.mockMvc
+			.perform(delete("/api/groups/{groupId}/members/{userId}", this.group.getId(), this.invitee.getId())
+				.header(AUTHORIZATION, bearerTokenOf(this.leader)))
+			.andExpect(status().isNoContent());
 
 		long secondId = inviteVia(this.leader, this.group.getId(), "invitee@example.com");
 
