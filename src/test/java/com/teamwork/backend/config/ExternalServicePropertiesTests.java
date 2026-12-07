@@ -8,6 +8,8 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
@@ -37,8 +39,8 @@ class ExternalServicePropertiesTests {
 	 */
 	private static final Set<String> KEYS_WITH_PUBLIC_DEV_DEFAULT = Set.of("spring.datasource.password");
 
-	private static final String[] NO_EXTERNAL_SERVICE_VARIABLES = { "R2_ACCOUNT_ID=", "R2_ACCESS_KEY_ID=",
-			"R2_SECRET_ACCESS_KEY=", "R2_BUCKET=", "AI_API_KEY=", "AI_MODEL=", "MAIL_HOST=", "MAIL_PORT=",
+	private static final String[] TEST_SERVICE_VARIABLES = { "R2_ACCOUNT_ID=test-account", "R2_ACCESS_KEY_ID=test-access",
+			"R2_SECRET_ACCESS_KEY=test-secret", "R2_BUCKET=test-bucket", "AI_API_KEY=", "AI_MODEL=", "MAIL_HOST=", "MAIL_PORT=",
 			"MAIL_USERNAME=", "MAIL_PASSWORD=" };
 
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -46,7 +48,7 @@ class ExternalServicePropertiesTests {
 		.withInitializer((context) -> context.getEnvironment()
 			.getPropertySources()
 			.addLast(applicationPropertiesSource()))
-		.withPropertyValues(NO_EXTERNAL_SERVICE_VARIABLES);
+		.withPropertyValues(TEST_SERVICE_VARIABLES);
 
 	@Test
 	void appPropertiesOnlyReferenceEnvironmentVariables() {
@@ -85,9 +87,15 @@ class ExternalServicePropertiesTests {
 			});
 	}
 
-	/** Tính năng dùng R2, AI, email chưa làm, nên thiếu các biến này backend vẫn khởi động. */
+	@ParameterizedTest
+	@ValueSource(strings = { "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET" })
+	void missingStorageVariableStopsStartup(String variable) {
+		this.contextRunner.withPropertyValues(variable + "=").run(context ->
+			assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining(variable));
+	}
+
 	@Test
-	void externalServiceVariablesAreOptionalForNow() {
+	void mailAndAiVariablesAreOptional() {
 		this.contextRunner.run((context) -> {
 			assertThat(context).hasNotFailed();
 			assertThat(context.getBean(MailProperties.class).port()).isNull();
