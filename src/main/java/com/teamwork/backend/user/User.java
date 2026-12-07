@@ -2,6 +2,7 @@ package com.teamwork.backend.user;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Locale;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -14,7 +15,8 @@ import jakarta.persistence.Table;
 /**
  * Tài khoản người dùng, ánh xạ bảng {@code users} (migration {@code V1__create_users_table.sql}).
  * <p>
- * Email luôn được lưu ở dạng chữ thường; việc chuẩn hóa do service làm trước khi tạo entity.
+ * Email luôn được lưu ở dạng chữ thường; service chuẩn hóa bằng {@link #normalizeEmail(String)} trước khi tạo entity
+ * và trước khi tìm theo email.
  */
 @Entity
 @Table(name = "users")
@@ -25,6 +27,15 @@ public class User {
 	 * {@code <bảng>_<cột>_key}).
 	 */
 	public static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
+
+	/**
+	 * Dạng chuẩn của một email: bỏ khoảng trắng ở hai đầu và chuyển về chữ thường, nên "A@Example.com" và
+	 * "a@example.com" là cùng một email. CSDL so sánh có phân biệt hoa thường, nên mọi email lưu vào hoặc dùng để tìm
+	 * trong bảng {@code users} và {@code invitations} phải đi qua hàm này.
+	 */
+	public static String normalizeEmail(String email) {
+		return email.strip().toLowerCase(Locale.ROOT);
+	}
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -60,6 +71,11 @@ public class User {
 	@PrePersist
 	void onCreate() {
 		this.createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+	}
+
+	/** {@code fullName} phải đã được kiểm tra và bỏ khoảng trắng ở hai đầu. */
+	public void changeFullName(String fullName) {
+		this.fullName = fullName;
 	}
 
 	public Long getId() {

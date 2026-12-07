@@ -9,6 +9,15 @@ import org.springframework.http.HttpStatus;
  */
 public enum GroupErrorCode implements ErrorCode {
 
+	/** Người được mời, hoặc người chấp nhận lời mời, đã là thành viên của nhóm (#13). */
+	ALREADY_MEMBER(HttpStatus.CONFLICT, "Người này đã là thành viên của nhóm"),
+
+	/** Email đang có một lời mời chờ xác nhận trong nhóm (#13). */
+	INVITATION_ALREADY_PENDING(HttpStatus.CONFLICT, "Người này đang có lời mời chờ xác nhận trong nhóm"),
+
+	/** Lời mời đã được chấp nhận hoặc từ chối, nên không phản hồi được nữa (#13). */
+	INVITATION_NOT_PENDING(HttpStatus.CONFLICT, "Lời mời đã được xử lý trước đó"),
+
 	/**
 	 * Loại bỏ người có vai trò Trưởng nhóm, kể cả Trưởng nhóm tự loại chính mình (#14), để nhóm luôn còn Trưởng
 	 * nhóm.

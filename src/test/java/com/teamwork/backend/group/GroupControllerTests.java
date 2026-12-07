@@ -338,7 +338,10 @@ class GroupControllerTests {
 		return ((Number) JsonPath.read(body, "$.id")).longValue();
 	}
 
-	/** Chưa có API mời thành viên (UC04, UC05), nên thêm thẳng vào CSDL. */
+	/**
+	 * Thêm thẳng vào CSDL để test ở đây chỉ phụ thuộc API nhóm. Luồng mời và chấp nhận lời mời (UC04, UC05) được
+	 * kiểm tra ở {@code InvitationControllerTests}.
+	 */
 	private void addMember(long groupId, User user) {
 		WorkGroup group = this.workGroupRepository.findById(groupId).orElseThrow();
 		this.groupMemberRepository.save(new GroupMember(group, user, GroupRole.MEMBER));
