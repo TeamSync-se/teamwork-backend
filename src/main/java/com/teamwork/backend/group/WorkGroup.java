@@ -49,6 +49,15 @@ public class WorkGroup {
 		this.createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 	}
 
+	/**
+	 * Đổi tên và mô tả nhóm (#15). Giá trị truyền vào đã được kiểm tra ở {@code UpdateGroupRequest}: tên không trống,
+	 * mô tả {@code null} nghĩa là không có mô tả.
+	 */
+	public void updateInfo(String name, String description) {
+		this.name = name;
+		this.description = description;
+	}
+
 	public Long getId() {
 		return this.id;
 	}

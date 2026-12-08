@@ -16,7 +16,8 @@ import org.springframework.data.repository.query.Param;
  * thuộc (QĐ02). Số thành viên được đếm ngay trong cùng câu truy vấn để danh sách không phát sinh N+1 truy vấn.
  * <p>
  * Hai truy vấn tiếp theo phục vụ kiểm tra quyền dùng chung ({@code common.access.GroupAccessService}, issue #12);
- * hai truy vấn cuối phục vụ xem danh sách và loại bỏ thành viên ({@code GroupMemberService}, issue #14).
+ * các truy vấn còn lại phục vụ xem danh sách, loại bỏ thành viên và đổi vai trò ({@code GroupMemberService}, issue
+ * #14 và #15).
  */
 public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> {
 
@@ -76,5 +77,23 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
 	@Modifying
 	@Query("delete from GroupMember m where m.group.id = :groupId and m.user.id = :userId and m.role = :role")
 	int deleteMember(@Param("groupId") Long groupId, @Param("userId") Long userId, @Param("role") GroupRole role);
+
+	/**
+	 * Đổi vai trò của {@code userId} trong nhóm {@code groupId} từ {@code currentRole} sang {@code newRole}, chỉ khi
+	 * người đó đang có đúng {@code currentRole} (#15).
+	 * <p>
+	 * Câu lệnh khóa dòng được sửa tới khi giao dịch kết thúc. Một giao dịch khác sửa cùng dòng phải chờ, rồi kiểm tra
+	 * lại điều kiện {@code role} trên dữ liệu vừa commit; nhờ vậy hai yêu cầu chuyển quyền gửi cùng lúc không tạo ra
+	 * hai Trưởng nhóm.
+	 *
+	 * @return số dòng đã sửa: {@code 1}, hoặc {@code 0} khi người đó không còn trong nhóm hay có vai trò khác
+	 */
+	@Modifying
+	@Query("""
+			update GroupMember m set m.role = :newRole
+			where m.group.id = :groupId and m.user.id = :userId and m.role = :currentRole
+			""")
+	int updateRole(@Param("groupId") Long groupId, @Param("userId") Long userId,
+			@Param("currentRole") GroupRole currentRole, @Param("newRole") GroupRole newRole);
 
 }

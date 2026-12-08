@@ -24,7 +24,8 @@ public class GroupAccessService {
 
 	static final String GROUP_NOT_FOUND_MESSAGE = "Không tìm thấy nhóm";
 
-	static final String LEADER_REQUIRED_MESSAGE = "Chỉ Trưởng nhóm được thực hiện thao tác này";
+	/** Thông điệp lỗi {@code 403} khi thiếu quyền Trưởng nhóm; dùng lại khi service tự phát hiện điều này. */
+	public static final String LEADER_REQUIRED_MESSAGE = "Chỉ Trưởng nhóm được thực hiện thao tác này";
 
 	private final GroupMemberRepository groupMemberRepository;
 

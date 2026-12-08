@@ -1,7 +1,7 @@
 # Hợp đồng API: nhóm làm việc
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue:** #11 Tạo nhóm và xem danh sách nhóm đã tham gia, #13 Mời thành viên, chấp nhận hoặc từ chối lời mời, #14 Xem danh sách và loại bỏ thành viên. **Use Case:** UC03, UC04 (bước 2 đến 5, kịch bản 3b), UC05. **Màn hình prototype:** 2.1 Danh sách nhóm của tôi, 2.2 Modal tạo nhóm mới, 2.3 Lời mời tham gia nhóm, 2.4 Mời tham gia nhóm, 2.5 Tổng quan nhóm, 2.7 Danh sách thành viên nhóm.
+> **Issue:** #11 Tạo nhóm và xem danh sách nhóm đã tham gia, #13 Mời thành viên, chấp nhận hoặc từ chối lời mời, #14 Xem danh sách và loại bỏ thành viên, #15 Sửa thông tin nhóm và đổi vai trò. **Use Case:** UC03, UC04 (bước 2 đến 5, kịch bản 3a, 3b, 3c), UC05. **Màn hình prototype:** 2.1 Danh sách nhóm của tôi, 2.2 Modal tạo nhóm mới, 2.3 Lời mời tham gia nhóm, 2.4 Mời tham gia nhóm, 2.5 Tổng quan nhóm, 2.6 Cài đặt và quản lý nhóm, 2.7 Danh sách thành viên nhóm.
 > Các quy ước chung (định dạng lỗi, cách gửi token, quyền theo nhóm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Cần đăng nhập |
@@ -15,12 +15,14 @@
 | `GET /api/invitations` | Danh sách lời mời đang chờ của mình | Có |
 | `POST /api/invitations/{invitationId}/accept` | Chấp nhận lời mời và vào nhóm | Có |
 | `POST /api/invitations/{invitationId}/decline` | Từ chối lời mời | Có |
+| `PATCH /api/groups/{groupId}` | Trưởng nhóm sửa tên, mô tả nhóm | Có |
+| `PATCH /api/groups/{groupId}/members/{userId}` | Trưởng nhóm đổi vai trò thành viên (chuyển quyền Trưởng nhóm) | Có |
 
-Sửa thông tin nhóm và đổi vai trò (#15), gửi email lời mời (#34), hạn và thu hồi lời mời (#35) thuộc các issue sau và sẽ được thêm vào file này.
+Gửi email lời mời (#34), hạn và thu hồi lời mời (#35) thuộc các issue sau và sẽ được thêm vào file này.
 
 ## 1. Dữ liệu một nhóm
 
-Tạo nhóm, danh sách nhóm, chi tiết nhóm và chấp nhận lời mời (mục 9) đều trả nhóm theo cùng một dạng. Dữ liệu được nhìn từ phía người gọi: `myRole` là vai trò của **chính người gọi** trong nhóm.
+Tạo nhóm, danh sách nhóm, chi tiết nhóm, chấp nhận lời mời (mục 9) và sửa nhóm (mục 11) đều trả nhóm theo cùng một dạng. Dữ liệu được nhìn từ phía người gọi: `myRole` là vai trò của **chính người gọi** trong nhóm.
 
 ```json
 {
@@ -232,7 +234,7 @@ Chỉ **Trưởng nhóm** được gọi (UC04 bước 3 đến 5). Lời mời 
 |---|---|---|
 | `email` | Có | Đúng định dạng email, tối đa 255 ký tự, và phải là email của một tài khoản **đã đăng ký**. Backend bỏ khoảng trắng ở hai đầu và không phân biệt chữ hoa, chữ thường, như khi đăng nhập |
 
-Người được mời luôn vào nhóm với vai trò `MEMBER`. Đổi vai trò sau khi vào nhóm thuộc #15.
+Người được mời luôn vào nhóm với vai trò `MEMBER`. Đổi vai trò sau khi vào nhóm ở mục 12.
 
 ### Thành công: `201 Created`
 
@@ -370,16 +372,104 @@ Không có body. Lời mời chuyển sang `DECLINED`, người gọi không và
 
 Như mục 9, trừ `ALREADY_MEMBER`.
 
-## 11. Mã lỗi riêng của phân hệ nhóm
+## 11. Sửa thông tin nhóm: `PATCH /api/groups/{groupId}`
+
+Chỉ **Trưởng nhóm** được gọi (UC04 kịch bản 3c, màn hình 2.6). Gửi kèm header `Authorization: Bearer <accessToken>`.
+
+### Gửi lên
+
+Chỉ cần gửi những trường muốn đổi; trường không gửi được giữ nguyên. Phải gửi ít nhất một trong hai trường.
+
+```json
+{
+  "name": "Đồ án Công nghệ phần mềm",
+  "description": "Xây dựng ứng dụng quản lý tiến độ và phân công công việc."
+}
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `name` | Không | Không gửi: giữ nguyên. Nếu gửi: phải là chuỗi, không được `null`, trống hoặc chỉ có khoảng trắng; tối đa 100 ký tự. Backend bỏ khoảng trắng ở hai đầu |
+| `description` | Không | Không gửi: giữ nguyên. Gửi `null`, `""` hoặc chỉ có khoảng trắng: **xóa** mô tả (lưu `null`). Gửi chuỗi có nội dung: backend bỏ khoảng trắng ở hai đầu; tối đa 500 ký tự |
+
+Giới hạn giống khi tạo nhóm (mục 2). Bộ đếm ký tự của ô mô tả trên màn 2.6 dùng giới hạn 500 (prototype ghi 250).
+
+### Thành công: `200 OK`
+
+Trả nhóm sau khi sửa theo dạng ở mục 1, với `myRole` là `"LEADER"`. Mọi thành viên thấy tên và mô tả mới ngay ở `GET /api/groups` và `GET /api/groups/{groupId}`.
+
+Hai lần sửa cùng một nhóm gửi gần như cùng lúc, ví dụ từ hai tab, được xử lý lần lượt. Trường mà lần sau không gửi giữ giá trị lần trước vừa lưu, không bị ghi đè về giá trị cũ.
+
+### Lỗi
+
+Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người gọi có thuộc nhóm không (`404`), rồi có phải Trưởng nhóm không (`403`).
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | Tên trống, tên hoặc mô tả quá dài: `errors[].field` là `name` hoặc `description`. Body không có trường nào, ví dụ `{}`: `errors[].field` là `null` | Lỗi dưới đúng ô nhập; lỗi có `field` là `null` thì hiện `message` chung |
+| 400 | `BAD_REQUEST` | `groupId` không phải số, JSON hỏng, hoặc `name`, `description` không phải chuỗi (ví dụ `123`, `true`) | Thông báo lỗi chung |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 403 | `FORBIDDEN` | Người gọi thuộc nhóm nhưng không phải Trưởng nhóm | `detail` |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm (`detail`: "Không tìm thấy nhóm") | Trang "Không tìm thấy nhóm" |
+
+## 12. Đổi vai trò thành viên: `PATCH /api/groups/{groupId}/members/{userId}`
+
+Chỉ **Trưởng nhóm** được gọi (UC04 kịch bản 3a, màn hình 2.6). `{userId}` là người được đổi vai trò, lấy từ `userId` ở mục 5. Gửi kèm header `Authorization: Bearer <accessToken>`.
+
+**Mỗi nhóm luôn có đúng một Trưởng nhóm.** Vì vậy đổi vai trò chỉ có một tác dụng thật là **chuyển quyền Trưởng nhóm**: khi Trưởng nhóm đặt `"LEADER"` cho một thành viên, người đó thành Trưởng nhóm và người gọi thành thành viên thường, cùng lúc. Không có cách hạ Trưởng nhóm mà không chuyển quyền cho ai.
+
+### Gửi lên
+
+```json
+{ "role": "LEADER" }
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `role` | Có | Đúng một trong hai chuỗi `"LEADER"`, `"MEMBER"`, viết hoa |
+
+### Thành công: `200 OK`
+
+Trả **danh sách thành viên sau khi đổi**, cùng dạng và thứ tự với mục 5, vì chuyển quyền làm đổi hai dòng cùng lúc. Frontend thay cả bảng bằng danh sách này.
+
+| `role` gửi lên | Người được chọn đang là | Kết quả |
+|---|---|---|
+| `"LEADER"` | `MEMBER` | Chuyển quyền: người đó thành `LEADER`, người gọi thành `MEMBER` |
+| `"MEMBER"` | `MEMBER` | Không đổi gì |
+| `"LEADER"` | `LEADER` (chính người gọi) | Không đổi gì |
+| `"MEMBER"` | `LEADER` (chính người gọi) | Lỗi `409 CANNOT_DEMOTE_LEADER` |
+
+Sau khi chuyển quyền, quyền mới có hiệu lực **ngay ở request kế tiếp**, dù token còn hạn:
+- Trưởng nhóm cũ gọi các API dành cho Trưởng nhóm (sửa nhóm, loại thành viên, đổi vai trò...) nhận `403`; Trưởng nhóm mới gọi được.
+- `myRole` trong `GET /api/groups` và `GET /api/groups/{groupId}` của hai người đổi theo; `memberCount` không đổi.
+
+Hai yêu cầu chuyển quyền gửi gần như cùng lúc, ví dụ bấm nhanh cho hai người khác nhau, không tạo ra hai Trưởng nhóm: yêu cầu chạy trước thành công, yêu cầu sau nhận `403` vì lúc đó người gọi đã là thành viên thường.
+
+### Lỗi
+
+Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người gọi có thuộc nhóm không (`404`), có phải Trưởng nhóm không (`403`), rồi mới đến người được đổi vai trò (`404`, `409`).
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | `role` thiếu, `null`, hoặc không phải `"LEADER"`, `"MEMBER"`; `errors[].field` là `role` | `errors[0].message` |
+| 400 | `BAD_REQUEST` | `groupId` hoặc `userId` không phải số, hoặc JSON hỏng | Thông báo lỗi chung |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 403 | `FORBIDDEN` | Người gọi thuộc nhóm nhưng không phải Trưởng nhóm, kể cả khi vừa chuyển quyền cho người khác | `detail`, rồi gọi lại `GET /api/groups/{groupId}` để cập nhật `myRole` |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm (`detail`: "Không tìm thấy nhóm") | Trang "Không tìm thấy nhóm" |
+| 404 | `NOT_FOUND` | `userId` không phải thành viên hiện tại của nhóm: không tồn tại, thuộc nhóm khác, hoặc vừa bị loại (`detail`: "Không tìm thấy thành viên") | `detail`, rồi tải lại danh sách thành viên |
+| 409 | `CANNOT_DEMOTE_LEADER` | Đặt `"MEMBER"` cho Trưởng nhóm, tức chính người gọi | `detail`: "Trưởng nhóm không thể tự hạ quyền. Hãy chuyển quyền Trưởng nhóm cho một thành viên khác" |
+
+## 13. Mã lỗi riêng của phân hệ nhóm
 
 | `code` | HTTP | Ý nghĩa |
 |---|---|---|
-| `CANNOT_REMOVE_LEADER` | 409 | Không loại bỏ được người có vai trò Trưởng nhóm |
-| `ALREADY_MEMBER` | 409 | Người được mời, hoặc người chấp nhận lời mời, đã là thành viên của nhóm |
-| `INVITATION_ALREADY_PENDING` | 409 | Email này đang có một lời mời chờ xác nhận trong nhóm |
-| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ, nên không chấp nhận hay từ chối được nữa |
+| `CANNOT_REMOVE_LEADER` | 409 | Không loại bỏ được người có vai trò Trưởng nhóm (mục 6) |
+| `ALREADY_MEMBER` | 409 | Người được mời, hoặc người chấp nhận lời mời, đã là thành viên của nhóm (mục 7, 9) |
+| `INVITATION_ALREADY_PENDING` | 409 | Email này đang có một lời mời chờ xác nhận trong nhóm (mục 7) |
+| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ, nên không chấp nhận hay từ chối được nữa (mục 9, 10) |
+| `CANNOT_DEMOTE_LEADER` | 409 | Không hạ được vai trò của Trưởng nhóm; phải chuyển quyền cho thành viên khác (mục 12) |
 
-## 12. Luồng sử dụng phía frontend
+## 14. Luồng sử dụng phía frontend
 
 1. **Nhóm của tôi (màn hình 2.1):** gọi `GET /api/groups`.
    - Mỗi phần tử là một thẻ nhóm: `name`, `description`, nhãn vai trò theo `myRole`, "`memberCount` thành viên".
@@ -395,7 +485,7 @@ Như mục 9, trừ `ALREADY_MEMBER`.
 4. **Danh sách thành viên (màn hình 2.7):** gọi `GET /api/groups/{groupId}/members`, và `GET /api/groups/{groupId}` để biết `myRole` của mình.
    - Mỗi phần tử là một dòng: chữ cái đầu của `fullName` làm ảnh đại diện, `fullName`, `email`, nhãn vai trò theo `role`. Dòng có `userId` trùng `id` của `GET /api/users/me` thì gắn nhãn "Bạn".
    - "Hiển thị N trên M thành viên" và ô "Tìm theo tên hoặc email" lọc ngay trên danh sách đã tải, không gọi lại backend.
-   - Nút "Xóa khỏi nhóm" chỉ hiện khi `myRole` là `"LEADER"` và dòng đó có `role` là `"MEMBER"`. Dòng Trưởng nhóm hiện "Chính bạn (Mặc định)" hoặc để trống. Nút "Đổi vai trò" thuộc #15.
+   - Nút "Xóa khỏi nhóm" chỉ hiện khi `myRole` là `"LEADER"` và dòng đó có `role` là `"MEMBER"`. Dòng Trưởng nhóm hiện "Chính bạn (Mặc định)" hoặc để trống. Đổi vai trò nằm ở màn 2.6 (bước 7).
    - Bấm "Xóa khỏi nhóm": hỏi xác nhận, rồi gọi `DELETE /api/groups/{groupId}/members/{userId}`. `204`: bỏ dòng đó khỏi danh sách. `404` "Không tìm thấy thành viên": hiện `detail` và gọi lại `GET .../members`. `403` hoặc `409`: hiện `detail`.
    - Trạng thái trực tuyến (chấm xanh trên ảnh đại diện) chưa có trong API.
 5. **Mời thành viên (màn hình 2.4):** Trưởng nhóm nhập email rồi bấm "Gửi lời mời", gọi `POST /api/groups/{groupId}/invitations`.
@@ -410,3 +500,8 @@ Như mục 9, trừ `ALREADY_MEMBER`.
    - "Tham gia nhóm": gọi `POST /api/invitations/{id}/accept`. `200`: mở trang tổng quan nhóm theo `id` trong response (UC05 bước 5).
    - "Từ chối": gọi `POST /api/invitations/{id}/decline`. `204`: bỏ thẻ đó khỏi danh sách.
    - `404` hoặc `409`: hiện `detail`, rồi gọi lại `GET /api/invitations`.
+7. **Cài đặt và quản lý nhóm (màn hình 2.6):** chỉ dẫn vào trang này khi `myRole` là `"LEADER"`; backend vẫn tự kiểm tra quyền ở từng API. Gọi `GET /api/groups/{groupId}` để điền form "Thông tin nhóm", và `GET /api/groups/{groupId}/members` cho bảng "Vai trò và quyền thành viên".
+   - "Lưu thay đổi": gọi `PATCH /api/groups/{groupId}` với `name` và `description`. `200`: cập nhật tên nhóm ở thanh tiêu đề và thanh bên theo dữ liệu trả về. `400 VALIDATION_ERROR`: hiện lỗi dưới ô theo `errors[].field`, giữ nguyên dữ liệu đã nhập.
+   - Ô chọn vai trò chỉ có ở các dòng `MEMBER`. Chọn "Trưởng nhóm" thì hỏi xác nhận, vì người dùng sẽ mất quyền Trưởng nhóm, rồi gọi `PATCH /api/groups/{groupId}/members/{userId}` với `{"role": "LEADER"}`. `200`: người dùng giờ là thành viên thường, nên chuyển về trang Tổng quan nhóm (màn 2.5). Hủy xác nhận thì đặt lại ô chọn, không gọi API.
+   - Dòng Trưởng nhóm hiện "Không thể tự hạ quyền", không có ô chọn vai trò. Nút "Loại bỏ" ở các dòng `MEMBER` gọi API ở mục 6, như bước 4.
+   - "Tổng số: N thành viên" lấy từ `memberCount`. Ô "Mã nhóm" trên prototype không có trong API.
