@@ -32,7 +32,7 @@ Lưu ý khi viết `.env`:
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Không, mặc định khớp `compose.yaml` | PostgreSQL |
 | `CORS_ALLOWED_ORIGINS` | Không, mặc định `http://localhost:3000` | Origin frontend được gọi API |
 | `JWT_SECRET` | **Có**, ít nhất 32 byte | Khóa ký token đăng nhập (JWT) |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Chưa, cho tới khi làm tính năng tải tệp | Cloudflare R2 |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | **Có**, cho phép đọc/ghi đối tượng trên bucket của môi trường | Cloudflare R2 |
 | `AI_API_KEY`, `AI_MODEL` | Chưa, cho tới khi làm tính năng AI tóm tắt | Dịch vụ AI |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
 
@@ -49,7 +49,7 @@ Nhà cung cấp và model AI nhóm chọn được ghi tại `.env.example` (`AI
    - Ghi khóa vừa tạo vào file `.env` ở thư mục gốc dự án, một dòng dạng `JWT_SECRET=<khóa>`. Backend tự đọc file này khi khởi động; xem mục "Biến môi trường và file `.env`" bên trên.
 
    Đổi khóa thì mọi token đã phát hành hết hiệu lực, người dùng phải đăng nhập lại.
-3. Chạy backend: `.\mvnw spring-boot:run` (Windows) hoặc `./mvnw spring-boot:run`
+3. Điền bốn biến `R2_*` trong bảng trên, rồi chạy backend bằng `.\mvnw spring-boot:run` (Windows) hoặc `./mvnw spring-boot:run`.
 4. Backend chạy ở http://localhost:8080. Flyway tự tạo bảng khi khởi động.
 5. Kiểm tra: mở http://localhost:8080/api/health, thấy `{"status":"UP"}` là backend đã chạy.
 
@@ -59,7 +59,7 @@ Mặc định backend chỉ cho trang ở `http://localhost:3000` gọi API từ
 
 Mặc định `docker compose up -d` chỉ bật PostgreSQL để phục vụ phát triển hằng ngày; service `backend` nằm trong profile `backend` nên không tự chạy cùng.
 
-Khi muốn chạy cả PostgreSQL và backend trong container (không cần cài JDK 21 trên máy), hãy đảm bảo đã đặt `JWT_SECRET` (ít nhất 32 byte) trong file `.env` ở thư mục gốc hoặc biến môi trường của terminal (xem bước 2 ở trên), rồi chạy **một lệnh**:
+Để chạy cả PostgreSQL và backend trong container, đặt `JWT_SECRET` và bốn biến `R2_*` ở bảng trên trong file `.env` hoặc môi trường của terminal, rồi chạy lệnh sau.
 
 ```bash
 docker compose --profile backend up -d --build --wait

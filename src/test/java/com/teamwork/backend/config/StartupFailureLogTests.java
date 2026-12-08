@@ -36,7 +36,8 @@ class StartupFailureLogTests {
 		SpringApplication application = new SpringApplication(ExternalServicesConfig.class);
 		application.setWebApplicationType(WebApplicationType.NONE);
 		String[] allArgs = Stream
-			.concat(Stream.of("--spring.config.location=classpath:/application.properties"), Stream.of(args))
+			.concat(Stream.of("--spring.config.location=classpath:/application.properties", "--R2_ACCOUNT_ID=test-account",
+					"--R2_ACCESS_KEY_ID=test-access", "--R2_SECRET_ACCESS_KEY=test-secret", "--R2_BUCKET=test-bucket"), Stream.of(args))
 			.toArray(String[]::new);
 		application.run(allArgs).close();
 	}
