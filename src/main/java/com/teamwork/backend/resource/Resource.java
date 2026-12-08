@@ -62,6 +62,15 @@ public class Resource {
 		this.storageKey = storageKey;
 	}
 
+	String getFileName() {
+		return this.fileName;
+	}
+
+	/** Chỉ dùng trong backend để làm việc với R2; không đưa ra response. */
+	String getStorageKey() {
+		return this.storageKey;
+	}
+
 	ResourceResponse toResponse() {
 		return new ResourceResponse(this.id, this.fileName, this.description, this.contentType, this.sizeBytes,
 				new ResourceResponse.Uploader(this.uploader.getId(), this.uploader.getFullName()), this.createdAt);

@@ -1,5 +1,14 @@
 # API tài nguyên nhóm
 
+| API | Mục đích | Màn hình |
+| --- | --- | --- |
+| `POST /api/groups/{groupId}/resources` | Tải một tệp lên nhóm | 4.2 |
+| `GET /api/groups/{groupId}/resources` | Danh sách tài nguyên của nhóm, có phân trang và tìm theo tên tệp | 4.1 |
+| `GET /api/groups/{groupId}/resources/{resourceId}` | Thông tin một tài nguyên | 4.3 |
+| `GET /api/groups/{groupId}/resources/{resourceId}/download-url` | Xin URL tải tệp xuống, có hạn 5 phút | 4.1, 4.3 |
+
+Mọi API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên thường có quyền như nhau: tải lên, xem và tải xuống mọi tài nguyên của nhóm, kể cả tài nguyên do người khác tải lên (QĐ04). Không API nào trả khóa lưu trữ hay đường dẫn cố định tới tệp.
+
 ## Tải một tệp lên nhóm
 
 Màn 4.2 gọi `POST /api/groups/{groupId}/resources` với JWT của thành viên nhóm. Trình duyệt tạo `FormData` và tự đặt header `Content-Type` kèm multipart boundary. Khi người dùng chọn nhiều tệp, frontend gửi một request cho mỗi tệp.
@@ -48,3 +57,71 @@ Backend trả `application/problem+json` theo [quy ước chung](conventions.md)
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Body sai kiểu. Endpoint nhận `multipart/form-data`. |
 | 502, 503 | `EXTERNAL_SERVICE_ERROR` | R2 báo lỗi hoặc không phản hồi. Người dùng có thể thử lại. |
 | 500 | `INTERNAL_ERROR` | Backend gặp lỗi khi xử lý hoặc lưu thông tin tài nguyên. |
+
+## Danh sách tài nguyên
+
+Màn 4.1 gọi `GET /api/groups/{groupId}/resources`.
+
+| Tham số query | Quy tắc |
+| --- | --- |
+| `page` | Tùy chọn, số trang đếm từ 0, mặc định 0. |
+| `size` | Tùy chọn, số tài nguyên mỗi trang, từ 1 đến 100, mặc định 20. |
+| `q` | Tùy chọn. Chỉ lấy tài nguyên có tên tệp chứa chuỗi này, không phân biệt hoa thường. Backend bỏ khoảng trắng hai đầu; bỏ qua hoặc gửi chuỗi trắng thì không lọc. `%` và `_` được hiểu là ký tự thường. |
+
+Response `200 OK` theo dạng phân trang ở mục 7 của [quy ước chung](conventions.md). Mỗi phần tử của `items` có cùng dạng với tài nguyên trả về khi tải lên. Tài nguyên mới tải lên đứng trước: `createdAt` giảm dần, cùng thời điểm thì `id` lớn hơn đứng trước, nên thứ tự không đổi khi chuyển trang.
+
+```json
+{
+  "items": [
+    {
+      "id": 18,
+      "fileName": "DacTaYeuCau.pdf",
+      "description": "Tài liệu đặc tả yêu cầu phần mềm",
+      "contentType": "application/pdf",
+      "sizeBytes": 3355443,
+      "uploader": { "id": 7, "fullName": "Trần Hoàng Nam" },
+      "createdAt": "2026-12-07T07:20:00Z"
+    }
+  ],
+  "page": 0,
+  "size": 20,
+  "totalItems": 4,
+  "totalPages": 1
+}
+```
+
+Frontend dùng `totalItems` cho dòng "N tài nguyên", lấy cột "Loại tệp" từ `contentType` hoặc đuôi của `fileName`, và cột "Kích thước" từ `sizeBytes`. Nhóm chưa có tài nguyên, hoặc không có tệp nào khớp `q`, trả `items` rỗng và `totalItems` bằng 0. Khi người dùng gõ vào ô tìm kiếm, frontend nên chờ người dùng ngừng gõ rồi mới gọi, và đưa `page` về 0.
+
+## Chi tiết tài nguyên
+
+Màn 4.3 gọi `GET /api/groups/{groupId}/resources/{resourceId}` và nhận `200 OK` với một tài nguyên cùng dạng với khi tải lên. Ô "Mã ID" và "Mã nhận diện" trên prototype hiển thị `id`; PA03 không có mã dạng "RES-CNPM-001".
+
+## URL tải xuống
+
+Nút "Tải xuống" ở màn 4.1 và 4.3 gọi `GET /api/groups/{groupId}/resources/{resourceId}/download-url`. Backend kiểm tra quyền rồi ký một URL chỉ đọc được đúng tệp đó trên Cloudflare R2, có hạn 5 phút. Tệp không đi qua backend.
+
+```json
+{
+  "url": "https://<account>.r2.cloudflarestorage.com/<bucket>/<khóa tệp>?response-content-disposition=...&X-Amz-Expires=300&X-Amz-Signature=...",
+  "expiresAt": "2026-12-08T10:05:00Z"
+}
+```
+
+- Frontend mở `url` bằng điều hướng (`window.location.assign(url)` hoặc thẻ `<a href>`), không dùng `fetch`. R2 trả header `Content-Disposition: attachment` nên trình duyệt tự tải tệp về với đúng tên `fileName`, kể cả tên có dấu tiếng Việt hoặc khoảng trắng. Bucket không cần mở CORS.
+- Backend không chuyển hướng `302`. Nếu chuyển hướng, `fetch` sẽ tự đi theo và đọc cả tệp vào bộ nhớ.
+- Mỗi lần bấm "Tải xuống", frontend gọi lại API này. Không lưu `url` để dùng sau: quá `expiresAt` thì R2 từ chối URL.
+- URL đã cấp vẫn dùng được đến khi hết hạn, kể cả khi người nhận vừa bị loại khỏi nhóm. Lần xin URL kế tiếp của người đó nhận `404`.
+- `url` không phải đường dẫn cố định của tệp: không lưu vào dữ liệu khác hay gửi cho người khác.
+
+## Xử lý lỗi ở màn 4.1 và 4.3
+
+Ba API trên trả lỗi `application/problem+json` theo [quy ước chung](conventions.md).
+
+| HTTP | `code` | Trường hợp |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | `page` âm, hoặc `size` ngoài khoảng 1 đến 100. `field` trong `errors` là `page` hoặc `size`. |
+| 400 | `BAD_REQUEST` | `groupId`, `resourceId`, `page` hoặc `size` không phải số. |
+| 401 | `UNAUTHORIZED` | Thiếu JWT, JWT sai hoặc hết hạn. |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: "Không tìm thấy nhóm"). Frontend hiển thị trang "Không tìm thấy nhóm". |
+| 404 | `NOT_FOUND` | `resourceId` không tồn tại hoặc thuộc nhóm khác (`detail`: "Không tìm thấy tài nguyên"). Frontend hiển thị `detail` rồi quay về danh sách tài nguyên. |
+| 500 | `INTERNAL_ERROR` | Backend gặp lỗi khi đọc tài nguyên hoặc ký URL. |

@@ -1,20 +1,39 @@
 package com.teamwork.backend.resource;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import com.teamwork.backend.common.access.GroupAccessService;
+import com.teamwork.backend.common.error.BusinessException;
+import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.resource.dto.ResourceDownloadUrlResponse;
 import com.teamwork.backend.resource.dto.ResourceResponse;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class ResourceService {
+
+	static final Duration DOWNLOAD_URL_TTL = Duration.ofMinutes(5);
+
+	static final String RESOURCE_NOT_FOUND_MESSAGE = "Không tìm thấy tài nguyên";
+
+	/** Mới tải lên đứng trước; {@code id} phân định các tài nguyên cùng thời điểm để trang không bị lặp. */
+	private static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
 	private final GroupAccessService access;
 	private final ResourceRepository resources;
@@ -56,6 +75,49 @@ public class ResourceService {
 			}
 			throw failure;
 		}
+	}
+
+	/**
+	 * Danh sách tài nguyên của nhóm, mới nhất trước.
+	 *
+	 * @param query chuỗi tìm trong tên tệp, không phân biệt hoa thường; {@code null} hoặc chuỗi trắng thì không lọc
+	 */
+	@Transactional(readOnly = true)
+	public PageResponse<ResourceResponse> list(Long groupId, Long userId, int page, int size, String query) {
+		this.access.requireMember(groupId, userId);
+		String fileName = query == null ? "" : query.strip();
+		Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
+		if (pageable.getOffset() > Integer.MAX_VALUE) {
+			// JPA không nhận vị trí bắt đầu vượt kiểu int. Không nhóm nào có nhiều tài nguyên đến vậy, nên trang
+			// này chắc chắn rỗng; chỉ cần đếm tổng số.
+			long total = find(groupId, fileName, PageRequest.of(0, size, NEWEST_FIRST)).getTotalElements();
+			return PageResponse.of(new PageImpl<Resource>(List.of(), pageable, total), Resource::toResponse);
+		}
+		return PageResponse.of(find(groupId, fileName, pageable), Resource::toResponse);
+	}
+
+	@Transactional(readOnly = true)
+	public ResourceResponse get(Long groupId, Long resourceId, Long userId) {
+		this.access.requireMember(groupId, userId);
+		return findInGroup(resourceId, groupId).toResponse();
+	}
+
+	/** Mỗi lần gọi đều kiểm tra lại quyền rồi ký URL mới; không lưu URL đã cấp. */
+	@Transactional(readOnly = true)
+	public ResourceDownloadUrlResponse createDownloadUrl(Long groupId, Long resourceId, Long userId) {
+		this.access.requireMember(groupId, userId);
+		Resource resource = findInGroup(resourceId, groupId);
+		return this.storage.presignDownload(resource.getStorageKey(), resource.getFileName(), DOWNLOAD_URL_TTL);
+	}
+
+	private Page<Resource> find(Long groupId, String fileName, Pageable pageable) {
+		return fileName.isEmpty() ? this.resources.findByGroupId(groupId, pageable)
+				: this.resources.findByGroupIdAndFileNameContainingIgnoreCase(groupId, fileName, pageable);
+	}
+
+	private Resource findInGroup(Long resourceId, Long groupId) {
+		return this.resources.findByIdAndGroupId(resourceId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, RESOURCE_NOT_FOUND_MESSAGE));
 	}
 
 }
