@@ -3,10 +3,12 @@ package com.teamwork.backend.meeting;
 import com.teamwork.backend.auth.CurrentUserId;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
+import com.teamwork.backend.meeting.dto.MeetingVotesSummaryResponse;
 import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
 import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -45,6 +47,15 @@ public class MeetingController {
 			@PathVariable("meetingId") Long meetingId, @CurrentUserId Long currentUserId,
 			@Valid @RequestBody SubmitVotesRequest request) {
 		return this.meetingService.submitVotes(groupId, meetingId, currentUserId, request);
+	}
+
+	/**
+	 * Tổng hợp bình chọn và gợi ý khung giờ phù hợp nhất cho cuộc họp (UC14, #29).
+	 */
+	@GetMapping("/{meetingId}/votes")
+	public MeetingVotesSummaryResponse getVoteSummary(@PathVariable("groupId") Long groupId,
+			@PathVariable("meetingId") Long meetingId, @CurrentUserId Long currentUserId) {
+		return this.meetingService.getVoteSummary(groupId, meetingId, currentUserId);
 	}
 
 }

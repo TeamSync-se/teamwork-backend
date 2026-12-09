@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +23,9 @@ import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
+import com.teamwork.backend.meeting.dto.MeetingVoteParticipantResponse;
+import com.teamwork.backend.meeting.dto.MeetingVoteTimeSlotResponse;
+import com.teamwork.backend.meeting.dto.MeetingVotesSummaryResponse;
 import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
 import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
@@ -167,6 +171,91 @@ public class MeetingService {
 		return new SubmitVotesResponse(meetingId, orderedSelectedSlotIds);
 	}
 
+	/**
+	 * Tổng hợp bình chọn và gợi ý khung giờ phù hợp nhất cho cuộc họp (UC14, #29). Hỗ trợ cả cuộc họp đang bình
+	 * chọn lẫn đã chốt lịch; mọi thành viên hiện tại của nhóm đều xem được và không làm đổi trạng thái cuộc họp.
+	 */
+	@Transactional(readOnly = true)
+	public MeetingVotesSummaryResponse getVoteSummary(Long groupId, Long meetingId, Long currentUserId) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+
+		Meeting meeting = this.meetingRepository.findByIdAndGroupId(meetingId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy cuộc họp"));
+
+		List<MeetingTimeSlot> orderedSlots = this.meetingTimeSlotRepository
+			.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meetingId);
+		Set<Long> participantIds = this.meetingParticipantRepository.findByMeetingId(meetingId)
+			.stream()
+			.map(MeetingParticipant::getUserId)
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+
+		List<Long> slotIds = orderedSlots.stream().map(MeetingTimeSlot::getId).toList();
+		List<MeetingVote> rawVotes = slotIds.isEmpty() ? List.of() : this.meetingVoteRepository.findBySlotIdIn(slotIds);
+
+		Set<Long> candidateUserIds = new LinkedHashSet<>(participantIds);
+		rawVotes.stream().map(MeetingVote::getUserId).forEach(candidateUserIds::add);
+		Set<Long> activeMemberIds = candidateUserIds.isEmpty() ? Set.of()
+				: this.groupAccessService.filterMemberIds(groupId, candidateUserIds);
+
+		Set<Long> activeParticipantIds = participantIds.stream()
+			.filter(activeMemberIds::contains)
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		Set<Long> activeVoterIds = new LinkedHashSet<>();
+		Map<Long, Set<Long>> voterIdsBySlotId = new HashMap<>();
+		Set<Long> myVotedSlotIds = new HashSet<>();
+		for (MeetingVote vote : rawVotes) {
+			Long voterId = vote.getUserId();
+			if (!activeMemberIds.contains(voterId)) {
+				continue;
+			}
+			activeVoterIds.add(voterId);
+			voterIdsBySlotId.computeIfAbsent(vote.getSlotId(), (ignored) -> new LinkedHashSet<>()).add(voterId);
+			if (voterId.equals(currentUserId)) {
+				myVotedSlotIds.add(vote.getSlotId());
+			}
+		}
+
+		Set<Long> activeUserIds = new LinkedHashSet<>(activeParticipantIds);
+		activeUserIds.addAll(activeVoterIds);
+		Map<Long, User> usersById = loadUsersById(activeUserIds);
+
+		List<Long> mySelectedSlotIds = orderedSlots.stream()
+			.map(MeetingTimeSlot::getId)
+			.filter(myVotedSlotIds::contains)
+			.toList();
+
+		Comparator<MeetingUserSummaryResponse> userComparator = vietnameseUserComparator();
+		Comparator<MeetingVoteParticipantResponse> participantComparator = vietnameseParticipantComparator();
+		List<MeetingVoteParticipantResponse> participants = activeParticipantIds.stream()
+			.map((userId) -> {
+				MeetingUserSummaryResponse summary = toUserSummary(usersById, userId);
+				return new MeetingVoteParticipantResponse(summary.id(), summary.fullName(),
+						activeVoterIds.contains(userId));
+			})
+			.sorted(participantComparator)
+			.toList();
+
+		int maxVoteCount = orderedSlots.stream()
+			.mapToInt((slot) -> voterIdsBySlotId.getOrDefault(slot.getId(), Set.of()).size())
+			.max()
+			.orElse(0);
+
+		List<MeetingVoteTimeSlotResponse> timeSlots = orderedSlots.stream().map((slot) -> {
+			Set<Long> slotVoterIds = voterIdsBySlotId.getOrDefault(slot.getId(), Set.of());
+			List<MeetingUserSummaryResponse> voters = slotVoterIds.stream()
+				.map((userId) -> toUserSummary(usersById, userId))
+				.sorted(userComparator)
+				.toList();
+			int voteCount = voters.size();
+			boolean isSuggested = (maxVoteCount > 0) && (voteCount == maxVoteCount);
+			return new MeetingVoteTimeSlotResponse(slot.getId(), slot.getStartTime(), slot.getEndTime(), voteCount,
+					voters, isSuggested);
+		}).toList();
+
+		return new MeetingVotesSummaryResponse(meeting.getId(), meeting.getStatus(), activeParticipantIds.size(),
+				activeVoterIds.size(), mySelectedSlotIds, participants, timeSlots);
+	}
+
 	private static List<NormalizedSlot> validateAndNormalizeSlots(List<TimeSlotRequest> slotRequests, Instant now) {
 		List<NormalizedSlot> normalizedSlots = new ArrayList<>(slotRequests.size());
 		Set<NormalizedSlot> seenSlots = new HashSet<>();
@@ -223,14 +312,22 @@ public class MeetingService {
 	}
 
 	static Comparator<MeetingUserSummaryResponse> vietnameseUserComparator() {
+		return Comparator.comparing(MeetingUserSummaryResponse::fullName, vietnameseNameComparator())
+			.thenComparing(MeetingUserSummaryResponse::id);
+	}
+
+	private static Comparator<MeetingVoteParticipantResponse> vietnameseParticipantComparator() {
+		return Comparator.comparing(MeetingVoteParticipantResponse::fullName, vietnameseNameComparator())
+			.thenComparing(MeetingVoteParticipantResponse::id);
+	}
+
+	private static Comparator<String> vietnameseNameComparator() {
 		Collator collator = Collator.getInstance(Locale.of("vi", "VN"));
 		collator.setStrength(Collator.TERTIARY);
-		return Comparator
-			.comparing(MeetingUserSummaryResponse::fullName, (first, second) -> {
-				int cmp = collator.compare(first, second);
-				return (cmp != 0) ? cmp : first.compareTo(second);
-			})
-			.thenComparing(MeetingUserSummaryResponse::id);
+		return (first, second) -> {
+			int cmp = collator.compare(first, second);
+			return (cmp != 0) ? cmp : first.compareTo(second);
+		};
 	}
 
 	private record NormalizedSlot(Instant startTime, Instant endTime) {
