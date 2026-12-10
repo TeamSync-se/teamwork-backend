@@ -28,6 +28,9 @@ import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
+import com.teamwork.backend.meeting.dto.MeetingVoteParticipantResponse;
+import com.teamwork.backend.meeting.dto.MeetingVoteTimeSlotResponse;
+import com.teamwork.backend.meeting.dto.MeetingVotesSummaryResponse;
 import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
 import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
@@ -372,6 +375,123 @@ class MeetingServiceTests {
 					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.INVALID_SLOT_SELECTION));
 		verify(this.voteRepository, never()).deleteByUserIdAndSlotIdIn(any(), any());
 		verify(this.voteRepository, never()).saveAll(anyList());
+	}
+
+	@Test
+	void getVoteSummaryRejectsNonMemberAndMissingMeeting() {
+		BusinessException notFoundGroup = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFoundGroup);
+		assertThatThrownBy(() -> this.meetingService.getVoteSummary(GROUP_ID, MEETING_ID, 99L))
+			.isSameAs(notFoundGroup);
+		verify(this.meetingRepository, never()).findByIdAndGroupId(any(), any());
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID)).willReturn(Optional.empty());
+		assertThatThrownBy(() -> this.meetingService.getVoteSummary(GROUP_ID, MEETING_ID, 2L))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+	}
+
+	@Test
+	void getVoteSummaryFiltersRemovedMembersHandlesTiesAndNeverSavesMeeting() {
+		Meeting meeting = new Meeting(GROUP_ID, 1L, "Họp", null, null, NOW);
+		ReflectionTestUtils.setField(meeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+		MeetingTimeSlot slot2 = slotWithId(102L, "2026-11-28T04:00:00Z", "2026-11-28T05:00:00Z");
+		MeetingTimeSlot slot3 = slotWithId(103L, "2026-11-28T07:00:00Z", "2026-11-28T08:00:00Z");
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID)).willReturn(Optional.of(meeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1, slot2, slot3));
+		given(this.participantRepository.findByMeetingId(MEETING_ID)).willReturn(List.of(
+				new MeetingParticipant(MEETING_ID, 1L),
+				new MeetingParticipant(MEETING_ID, 2L),
+				new MeetingParticipant(MEETING_ID, 3L),
+				new MeetingParticipant(MEETING_ID, 4L)));
+		given(this.voteRepository.findBySlotIdIn(List.of(101L, 102L, 103L))).willReturn(List.of(
+				new MeetingVote(101L, 1L, NOW),
+				new MeetingVote(101L, 2L, NOW),
+				new MeetingVote(102L, 2L, NOW),
+				new MeetingVote(102L, 3L, NOW),
+				new MeetingVote(103L, 1L, NOW),
+				new MeetingVote(103L, 4L, NOW)));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(1L, 2L, 3L, 4L))).willReturn(Set.of(1L, 2L, 3L));
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(this.user1, this.user2, this.user3));
+
+		MeetingVotesSummaryResponse response = this.meetingService.getVoteSummary(GROUP_ID, MEETING_ID, 2L);
+
+		assertThat(response.meetingId()).isEqualTo(MEETING_ID);
+		assertThat(response.status()).isEqualTo(MeetingStatus.VOTING);
+		assertThat(response.totalInvited()).isEqualTo(3);
+		assertThat(response.totalVoted()).isEqualTo(3);
+		assertThat(response.mySelectedSlotIds()).containsExactly(101L, 102L);
+		assertThat(response.participants()).extracting(MeetingVoteParticipantResponse::id).containsExactly(2L, 3L, 1L);
+		assertThat(response.participants()).extracting(MeetingVoteParticipantResponse::hasVoted)
+			.containsExactly(true, true, true);
+		assertThat(response.timeSlots()).hasSize(3);
+
+		MeetingVoteTimeSlotResponse firstSlot = response.timeSlots().get(0);
+		MeetingVoteTimeSlotResponse secondSlot = response.timeSlots().get(1);
+		MeetingVoteTimeSlotResponse thirdSlot = response.timeSlots().get(2);
+		assertThat(firstSlot.voteCount()).isEqualTo(2);
+		assertThat(firstSlot.isSuggested()).isTrue();
+		assertThat(firstSlot.voters()).extracting(MeetingUserSummaryResponse::id).containsExactly(2L, 1L);
+		assertThat(secondSlot.voteCount()).isEqualTo(2);
+		assertThat(secondSlot.isSuggested()).isTrue();
+		assertThat(secondSlot.voters()).extracting(MeetingUserSummaryResponse::id).containsExactly(2L, 3L);
+		assertThat(thirdSlot.voteCount()).isEqualTo(1);
+		assertThat(thirdSlot.isSuggested()).isFalse();
+		assertThat(thirdSlot.voters()).extracting(MeetingUserSummaryResponse::id).containsExactly(1L);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Set<Long>> loadedUserIdsCaptor = ArgumentCaptor.forClass(Set.class);
+		verify(this.userRepository).findAllById(loadedUserIdsCaptor.capture());
+		assertThat(loadedUserIdsCaptor.getValue()).containsExactlyInAnyOrder(1L, 2L, 3L);
+		verify(this.meetingRepository, never()).save(any());
+	}
+
+	@Test
+	void getVoteSummaryHandlesZeroVotesAndEmptySlots() {
+		Meeting meeting = new Meeting(GROUP_ID, 1L, "Họp", null, null, NOW);
+		ReflectionTestUtils.setField(meeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID)).willReturn(Optional.of(meeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1));
+		given(this.participantRepository.findByMeetingId(MEETING_ID))
+			.willReturn(List.of(new MeetingParticipant(MEETING_ID, 1L)));
+		given(this.voteRepository.findBySlotIdIn(List.of(101L))).willReturn(List.of());
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(1L))).willReturn(Set.of(1L));
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(this.user1));
+
+		MeetingVotesSummaryResponse zeroVoteResponse = this.meetingService.getVoteSummary(GROUP_ID, MEETING_ID, 1L);
+		assertThat(zeroVoteResponse.totalInvited()).isEqualTo(1);
+		assertThat(zeroVoteResponse.totalVoted()).isZero();
+		assertThat(zeroVoteResponse.mySelectedSlotIds()).isEmpty();
+		assertThat(zeroVoteResponse.timeSlots()).singleElement().satisfies((slot) -> {
+			assertThat(slot.voteCount()).isZero();
+			assertThat(slot.voters()).isEmpty();
+			assertThat(slot.isSuggested()).isFalse();
+		});
+
+		// Trường hợp không có khung giờ và không có participant (dữ liệu tối thiểu)
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID)).willReturn(List.of());
+		given(this.participantRepository.findByMeetingId(MEETING_ID)).willReturn(List.of());
+
+		MeetingVotesSummaryResponse emptyResponse = this.meetingService.getVoteSummary(GROUP_ID, MEETING_ID, 1L);
+		assertThat(emptyResponse.totalInvited()).isZero();
+		assertThat(emptyResponse.totalVoted()).isZero();
+		assertThat(emptyResponse.participants()).isEmpty();
+		assertThat(emptyResponse.timeSlots()).isEmpty();
+		verify(this.voteRepository).findBySlotIdIn(List.of(101L));
+		verify(this.groupAccessService).filterMemberIds(GROUP_ID, Set.of(1L));
+		verify(this.meetingRepository, never()).save(any());
 	}
 
 	private static MeetingTimeSlot slotWithId(Long id, String startIso, String endIso) {
