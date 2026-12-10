@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -24,9 +26,11 @@ import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.access.GroupMembership;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.common.page.PageResponse;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
+import com.teamwork.backend.meeting.dto.MeetingSummaryResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
 import com.teamwork.backend.meeting.dto.MeetingVoteParticipantResponse;
 import com.teamwork.backend.meeting.dto.MeetingVoteTimeSlotResponse;
@@ -492,6 +496,180 @@ class MeetingServiceTests {
 		verify(this.voteRepository).findBySlotIdIn(List.of(101L));
 		verify(this.groupAccessService).filterMemberIds(GROUP_ID, Set.of(1L));
 		verify(this.meetingRepository, never()).save(any());
+	}
+
+	@Test
+	void listMeetingsRejectsNonMemberAndSkipsBatchQueriesWhenPageEmpty() {
+		BusinessException notFoundGroup = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFoundGroup);
+
+		assertThatThrownBy(() -> this.meetingService.listMeetings(GROUP_ID, 99L, null, 0, 20))
+			.isSameAs(notFoundGroup);
+		verify(this.meetingRepository, never()).countByGroupAndFilter(any(), any(), any());
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
+		given(this.meetingRepository.countByGroupAndFilter(GROUP_ID, "DEFAULT", NOW)).willReturn(5L);
+
+		PageResponse<MeetingSummaryResponse> outOfRange = this.meetingService.listMeetings(GROUP_ID, 1L, null,
+				Integer.MAX_VALUE, 100);
+		assertThat(outOfRange.items()).isEmpty();
+		assertThat(outOfRange.page()).isEqualTo(Integer.MAX_VALUE);
+		assertThat(outOfRange.size()).isEqualTo(100);
+		assertThat(outOfRange.totalItems()).isEqualTo(5L);
+		assertThat(outOfRange.totalPages()).isEqualTo(1);
+		verify(this.meetingRepository, never()).findPageIdsByGroupAndFilter(any(), any(), any(), anyInt(), anyLong());
+		verify(this.meetingRepository, never()).findListRowsByIdIn(anyCollection());
+	}
+
+	@Test
+	void listMeetingsPreservesPageIdOrderAndDefaultsZeroWhenStatsAbsent() {
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.countByGroupAndFilter(GROUP_ID, "ALL", NOW)).willReturn(2L);
+		given(this.meetingRepository.findPageIdsByGroupAndFilter(GROUP_ID, "ALL", NOW, 20, 0L))
+			.willReturn(List.of(12L, 11L));
+
+		MeetingRepository.MeetingListRow row12 = mockListRow(12L, "Họp B", MeetingStatus.CONFIRMED,
+				"https://meet.google.com/b", NOW.plusSeconds(3600), NOW.plusSeconds(7200), 1L, "Nguyễn Văn An");
+		MeetingRepository.MeetingListRow row11 = mockListRow(11L, "Họp A", MeetingStatus.VOTING, null, null, null, 3L,
+				"Lê Hoàng Đặng");
+		given(this.meetingRepository.findListRowsByIdIn(List.of(12L, 11L))).willReturn(List.of(row11, row12));
+
+		MeetingParticipantRepository.ParticipantStats pStats12 = mockParticipantStats(12L, 3L, 1L);
+		given(this.participantRepository.summarizeActiveParticipants(GROUP_ID, List.of(12L, 11L), 2L))
+			.willReturn(List.of(pStats12));
+		MeetingVoteRepository.VoteStats vStats12 = mockVoteStats(12L, 2L, 1L);
+		given(this.voteRepository.summarizeActiveVotes(GROUP_ID, List.of(12L, 11L), 2L))
+			.willReturn(List.of(vStats12));
+		MeetingTimeSlotRepository.SlotCount slotCount11 = mockSlotCount(11L, 3L);
+		MeetingTimeSlotRepository.SlotCount slotCount12 = mockSlotCount(12L, 2L);
+		given(this.slotRepository.countByMeetingIdIn(List.of(12L, 11L)))
+			.willReturn(List.of(slotCount11, slotCount12));
+
+		PageResponse<MeetingSummaryResponse> page = this.meetingService.listMeetings(GROUP_ID, 2L,
+				MeetingStatusFilter.ALL, 0, 20);
+
+		assertThat(page.totalItems()).isEqualTo(2L);
+		assertThat(page.totalPages()).isEqualTo(1);
+		assertThat(page.items()).extracting(MeetingSummaryResponse::id).containsExactly(12L, 11L);
+
+		MeetingSummaryResponse first = page.items().get(0);
+		assertThat(first.status()).isEqualTo(MeetingStatus.CONFIRMED);
+		assertThat(first.totalInvited()).isEqualTo(3);
+		assertThat(first.totalVoted()).isEqualTo(2);
+		assertThat(first.hasMyVote()).isTrue();
+		assertThat(first.isInvited()).isTrue();
+		assertThat(first.slotCount()).isEqualTo(2);
+
+		MeetingSummaryResponse second = page.items().get(1);
+		assertThat(second.status()).isEqualTo(MeetingStatus.VOTING);
+		assertThat(second.totalInvited()).isZero();
+		assertThat(second.totalVoted()).isZero();
+		assertThat(second.hasMyVote()).isFalse();
+		assertThat(second.isInvited()).isFalse();
+		assertThat(second.slotCount()).isEqualTo(3);
+	}
+
+	@Test
+	void getMeetingDetailIncludesConfirmedTimesAndLoadsLeftCreatorWithoutCountingThemInParticipants() {
+		BusinessException notFoundGroup = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFoundGroup);
+		assertThatThrownBy(() -> this.meetingService.getMeetingDetail(GROUP_ID, MEETING_ID, 99L))
+			.isSameAs(notFoundGroup);
+		verify(this.meetingRepository, never()).findByIdAndGroupId(any(), any());
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID)).willReturn(Optional.empty());
+		assertThatThrownBy(() -> this.meetingService.getMeetingDetail(GROUP_ID, MEETING_ID, 2L))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+
+		Meeting confirmedMeeting = new Meeting(GROUP_ID, 1L, "Họp đã chốt", "Ghi chú", "https://meet.google.com/abc",
+				NOW);
+		ReflectionTestUtils.setField(confirmedMeeting, "id", MEETING_ID);
+		ReflectionTestUtils.setField(confirmedMeeting, "status", MeetingStatus.CONFIRMED);
+		ReflectionTestUtils.setField(confirmedMeeting, "confirmedSlotId", 102L);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+		MeetingTimeSlot slot2 = slotWithId(102L, "2026-11-28T07:00:00Z", "2026-11-28T08:00:00Z");
+
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(confirmedMeeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1, slot2));
+		given(this.participantRepository.findByMeetingId(MEETING_ID))
+			.willReturn(List.of(new MeetingParticipant(MEETING_ID, 1L), new MeetingParticipant(MEETING_ID, 2L)));
+		// Creator (1L) đã rời nhóm
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(1L, 2L))).willReturn(Set.of(2L));
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(this.user1, this.user2));
+
+		MeetingDetailResponse detail = this.meetingService.getMeetingDetail(GROUP_ID, MEETING_ID, 2L);
+		assertThat(detail.status()).isEqualTo(MeetingStatus.CONFIRMED);
+		assertThat(detail.confirmedSlotId()).isEqualTo(102L);
+		assertThat(detail.confirmedStartTime()).isEqualTo(Instant.parse("2026-11-28T07:00:00Z"));
+		assertThat(detail.confirmedEndTime()).isEqualTo(Instant.parse("2026-11-28T08:00:00Z"));
+		assertThat(detail.creator()).isEqualTo(new MeetingUserSummaryResponse(1L, "Nguyễn Văn An"));
+		assertThat(detail.totalInvited()).isEqualTo(1);
+		assertThat(detail.isInvited()).isTrue();
+		assertThat(detail.participants()).containsExactly(new MeetingUserSummaryResponse(2L, "Hoàng Văn Dũng"));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Set<Long>> loadedUserIdsCaptor = ArgumentCaptor.forClass(Set.class);
+		verify(this.userRepository).findAllById(loadedUserIdsCaptor.capture());
+		assertThat(loadedUserIdsCaptor.getValue()).containsExactlyInAnyOrder(1L, 2L);
+
+		Meeting votingMeeting = new Meeting(GROUP_ID, 1L, "Họp đang bình chọn", null, null, NOW);
+		ReflectionTestUtils.setField(votingMeeting, "id", MEETING_ID);
+		given(this.meetingRepository.findByIdAndGroupId(MEETING_ID, GROUP_ID)).willReturn(Optional.of(votingMeeting));
+		MeetingDetailResponse votingDetail = this.meetingService.getMeetingDetail(GROUP_ID, MEETING_ID, 2L);
+		assertThat(votingDetail.status()).isEqualTo(MeetingStatus.VOTING);
+		assertThat(votingDetail.confirmedSlotId()).isNull();
+		assertThat(votingDetail.confirmedStartTime()).isNull();
+		assertThat(votingDetail.confirmedEndTime()).isNull();
+	}
+
+	private static MeetingRepository.MeetingListRow mockListRow(Long id, String title, MeetingStatus status,
+			String externalLink, Instant confirmedStart, Instant confirmedEnd, Long creatorId,
+			String creatorFullName) {
+		MeetingRepository.MeetingListRow row = mock(MeetingRepository.MeetingListRow.class);
+		given(row.getId()).willReturn(id);
+		given(row.getGroupId()).willReturn(GROUP_ID);
+		given(row.getTitle()).willReturn(title);
+		given(row.getDescription()).willReturn(null);
+		given(row.getStatus()).willReturn(status);
+		given(row.getExternalLink()).willReturn(externalLink);
+		given(row.getConfirmedStartTime()).willReturn(confirmedStart);
+		given(row.getConfirmedEndTime()).willReturn(confirmedEnd);
+		given(row.getCreatorId()).willReturn(creatorId);
+		given(row.getCreatorFullName()).willReturn(creatorFullName);
+		given(row.getCreatedAt()).willReturn(NOW);
+		return row;
+	}
+
+	private static MeetingParticipantRepository.ParticipantStats mockParticipantStats(Long meetingId, long totalInvited,
+			long currentUserCount) {
+		MeetingParticipantRepository.ParticipantStats stats = mock(MeetingParticipantRepository.ParticipantStats.class);
+		given(stats.getMeetingId()).willReturn(meetingId);
+		given(stats.getTotalInvited()).willReturn(totalInvited);
+		given(stats.getCurrentUserCount()).willReturn(currentUserCount);
+		return stats;
+	}
+
+	private static MeetingVoteRepository.VoteStats mockVoteStats(Long meetingId, long totalVoted,
+			long currentUserVoteCount) {
+		MeetingVoteRepository.VoteStats stats = mock(MeetingVoteRepository.VoteStats.class);
+		given(stats.getMeetingId()).willReturn(meetingId);
+		given(stats.getTotalVoted()).willReturn(totalVoted);
+		given(stats.getCurrentUserVoteCount()).willReturn(currentUserVoteCount);
+		return stats;
+	}
+
+	private static MeetingTimeSlotRepository.SlotCount mockSlotCount(Long meetingId, long slotCount) {
+		MeetingTimeSlotRepository.SlotCount count = mock(MeetingTimeSlotRepository.SlotCount.class);
+		given(count.getMeetingId()).willReturn(meetingId);
+		given(count.getSlotCount()).willReturn(slotCount);
+		return count;
 	}
 
 	private static MeetingTimeSlot slotWithId(Long id, String startIso, String endIso) {
