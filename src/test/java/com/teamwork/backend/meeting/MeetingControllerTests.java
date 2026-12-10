@@ -34,6 +34,7 @@ import com.teamwork.backend.group.GroupMemberRepository;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.group.WorkGroup;
 import com.teamwork.backend.group.WorkGroupRepository;
+import com.teamwork.backend.meeting.port.MeetingConfirmedEvent;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.meeting.port.MeetingNotificationPort;
 import com.teamwork.backend.user.User;
@@ -724,6 +725,10 @@ class MeetingControllerTests {
 				throw new IllegalStateException("Mô phỏng lỗi dịch vụ thông báo");
 			}
 			this.invited.add(event);
+		}
+
+		@Override
+		public void notifyMeetingConfirmed(MeetingConfirmedEvent event) {
 		}
 
 	}
