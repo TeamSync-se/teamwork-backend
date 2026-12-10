@@ -1,6 +1,7 @@
 package com.teamwork.backend.meeting;
 
 import com.teamwork.backend.auth.CurrentUserId;
+import com.teamwork.backend.meeting.dto.ConfirmMeetingRequest;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingVotesSummaryResponse;
@@ -56,6 +57,16 @@ public class MeetingController {
 	public MeetingVotesSummaryResponse getVoteSummary(@PathVariable("groupId") Long groupId,
 			@PathVariable("meetingId") Long meetingId, @CurrentUserId Long currentUserId) {
 		return this.meetingService.getVoteSummary(groupId, meetingId, currentUserId);
+	}
+
+	/**
+	 * Chốt lịch họp chính thức và cập nhật liên kết họp bên ngoài (UC15, #30).
+	 */
+	@PostMapping("/{meetingId}/confirm")
+	public MeetingDetailResponse confirmMeeting(@PathVariable("groupId") Long groupId,
+			@PathVariable("meetingId") Long meetingId, @CurrentUserId Long currentUserId,
+			@Valid @RequestBody ConfirmMeetingRequest request) {
+		return this.meetingService.confirmMeeting(groupId, meetingId, currentUserId, request);
 	}
 
 }
