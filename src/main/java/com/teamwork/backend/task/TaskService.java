@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -16,21 +18,32 @@ import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.error.FieldErrorDetail;
 import com.teamwork.backend.common.error.FieldValidationException;
+import com.teamwork.backend.common.page.PageResponse;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.task.dto.CreateTaskRequest;
 import com.teamwork.backend.task.dto.TaskDetailResponse;
+import com.teamwork.backend.task.dto.TaskSummaryResponse;
 import com.teamwork.backend.task.dto.TaskUserSummaryResponse;
 import com.teamwork.backend.task.dto.UpdateTaskRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Nghiệp vụ tạo, chỉnh sửa và phân công lại nhiệm vụ của nhóm (UC10).
+ * Nghiệp vụ xem, tạo, chỉnh sửa và phân công lại nhiệm vụ của nhóm (UC10, UC11).
  */
 @Service
 public class TaskService {
+
+	private static final Sort DEFAULT_LIST_SORT = Sort.by(Sort.Order.asc("dueDate"), Sort.Order.asc("id"));
 
 	private final TaskRepository taskRepository;
 
@@ -46,6 +59,37 @@ public class TaskService {
 		this.groupAccessService = groupAccessService;
 		this.userRepository = userRepository;
 		this.clock = clock;
+	}
+
+	/**
+	 * Xem danh sách nhiệm vụ của nhóm {@code groupId} với bộ lọc tùy chọn và phân trang; mọi thành viên hiện tại của
+	 * nhóm đều được truy cập. Sắp xếp ổn định theo {@code dueDate} tăng dần, sau đó {@code id} tăng dần.
+	 */
+	@Transactional(readOnly = true)
+	public PageResponse<TaskSummaryResponse> listTasks(Long groupId, Long currentUserId, String q, TaskStatus status,
+			Long assigneeId, int page, int size) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+		String normalizedQuery = q == null ? "" : q.strip();
+		Specification<Task> specification = filterTasks(groupId, normalizedQuery, status, assigneeId);
+		Pageable pageable = PageRequest.of(page, size, DEFAULT_LIST_SORT);
+		if (pageable.getOffset() > Integer.MAX_VALUE) {
+			// JPA không nhận vị trí bắt đầu vượt kiểu int; trang chắc chắn rỗng nên chỉ cần đếm tổng số
+			long total = this.taskRepository.count(specification);
+			return toSummaryPage(new PageImpl<>(List.of(), pageable, total));
+		}
+		return toSummaryPage(this.taskRepository.findAll(specification, pageable));
+	}
+
+	/**
+	 * Xem chi tiết một nhiệm vụ {@code taskId} trong nhóm {@code groupId}; mọi thành viên hiện tại của nhóm đều được
+	 * truy cập.
+	 */
+	@Transactional(readOnly = true)
+	public TaskDetailResponse getTask(Long groupId, Long taskId, Long currentUserId) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+		Task task = this.taskRepository.findByIdAndGroupId(taskId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
+		return toDetailResponse(task);
 	}
 
 	/**
@@ -131,6 +175,52 @@ public class TaskService {
 		}
 		return this.taskRepository.findByIdAndGroupIdForUpdate(taskId, groupId)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
+	}
+
+	private static Specification<Task> filterTasks(Long groupId, String normalizedQuery, TaskStatus status,
+			Long assigneeId) {
+		return (root, query, cb) -> {
+			List<Predicate> predicates = new ArrayList<>();
+			predicates.add(cb.equal(root.get("groupId"), groupId));
+			if (status != null) {
+				predicates.add(cb.equal(root.get("status"), status));
+			}
+			if (assigneeId != null) {
+				predicates.add(cb.equal(root.get("assigneeId"), assigneeId));
+			}
+			if (!normalizedQuery.isEmpty()) {
+				String pattern = "%" + escapeLike(normalizedQuery.toLowerCase(Locale.ROOT)) + "%";
+				predicates.add(cb.like(cb.lower(root.get("title")), pattern, '\\'));
+			}
+			return cb.and(predicates.toArray(Predicate[]::new));
+		};
+	}
+
+	private static String escapeLike(String value) {
+		return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+	}
+
+	private PageResponse<TaskSummaryResponse> toSummaryPage(Page<Task> taskPage) {
+		if (taskPage.isEmpty()) {
+			return new PageResponse<>(List.of(), taskPage.getNumber(), taskPage.getSize(),
+					taskPage.getTotalElements(), taskPage.getTotalPages());
+		}
+		Set<Long> userIds = new LinkedHashSet<>();
+		for (Task task : taskPage.getContent()) {
+			userIds.add(task.getAssigneeId());
+			userIds.add(task.getCreatorId());
+		}
+		Map<Long, User> usersById = this.userRepository.findAllById(userIds)
+			.stream()
+			.collect(Collectors.toMap(User::getId, Function.identity()));
+		return PageResponse.of(taskPage, task -> new TaskSummaryResponse(
+				task.getId(),
+				task.getTitle(),
+				task.getStatus(),
+				task.getDueDate(),
+				toUserSummary(task.getAssigneeId(), usersById),
+				toUserSummary(task.getCreatorId(), usersById),
+				task.getCreatedAt()));
 	}
 
 	private TaskDetailResponse toDetailResponse(Task task) {

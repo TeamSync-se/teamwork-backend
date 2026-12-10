@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.time.Clock;
@@ -21,9 +22,11 @@ import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.error.FieldErrorDetail;
 import com.teamwork.backend.common.error.FieldValidationException;
+import com.teamwork.backend.common.page.PageResponse;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.task.dto.CreateTaskRequest;
 import com.teamwork.backend.task.dto.TaskDetailResponse;
+import com.teamwork.backend.task.dto.TaskSummaryResponse;
 import com.teamwork.backend.task.dto.UpdateTaskRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
@@ -32,6 +35,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -202,6 +208,67 @@ class TaskServiceTests {
 		assertThat(response.assignee().id()).isEqualTo(LEADER_ID);
 		assertThat(response.creator().id()).isEqualTo(LEADER_ID);
 		verify(this.userRepository).findAllById(Set.of(LEADER_ID));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void listTasksBatchLoadsUsersOnceAndSkipsUserQueryWhenPageIsEmpty() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		Task first = new Task(GROUP_ID, "Nhiệm vụ 1", null, LocalDate.of(2026, 12, 1), ASSIGNEE_ID, LEADER_ID,
+				VN_AFTER_MIDNIGHT_INSTANT);
+		ReflectionTestUtils.setField(first, "id", 10L);
+		Task second = new Task(GROUP_ID, "Nhiệm vụ 2", null, LocalDate.of(2026, 12, 2), LEADER_ID, LEADER_ID,
+				VN_AFTER_MIDNIGHT_INSTANT);
+		ReflectionTestUtils.setField(second, "id", 11L);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.findAll(any(Specification.class), any(Pageable.class)))
+			.willAnswer(invocation -> new PageImpl<>(List.of(first, second), invocation.getArgument(1), 2))
+			.willAnswer(invocation -> new PageImpl<>(List.of(), invocation.getArgument(1), 0));
+		given(this.userRepository.findAllById(Set.of(ASSIGNEE_ID, LEADER_ID)))
+			.willReturn(List.of(this.leader, this.assignee));
+
+		PageResponse<TaskSummaryResponse> nonEmpty = service.listTasks(GROUP_ID, ASSIGNEE_ID, null, null, null, 0, 20);
+		assertThat(nonEmpty.items()).hasSize(2);
+		assertThat(nonEmpty.items().get(0).assignee().fullName()).isEqualTo(this.assignee.getFullName());
+		assertThat(nonEmpty.items().get(1).assignee().fullName()).isEqualTo(this.leader.getFullName());
+
+		PageResponse<TaskSummaryResponse> empty = service.listTasks(GROUP_ID, ASSIGNEE_ID, "không khớp", null, null, 0,
+				20);
+		assertThat(empty.items()).isEmpty();
+		assertThat(empty.totalItems()).isZero();
+		assertThat(empty.totalPages()).isZero();
+
+		// Chỉ nạp users đúng 1 lần cho trang có dữ liệu, không gọi lại khi trang rỗng
+		verify(this.userRepository, times(1)).findAllById(any());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void listTasksHandlesHugePageOffsetOverflowWithoutCallingFindAll() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.count(any(Specification.class))).willReturn(5L);
+
+		PageResponse<TaskSummaryResponse> response = service.listTasks(GROUP_ID, ASSIGNEE_ID, null, null, null,
+				Integer.MAX_VALUE, 20);
+
+		assertThat(response.items()).isEmpty();
+		assertThat(response.page()).isEqualTo(Integer.MAX_VALUE);
+		assertThat(response.size()).isEqualTo(20);
+		assertThat(response.totalItems()).isEqualTo(5L);
+		assertThat(response.totalPages()).isEqualTo(1);
+		verify(this.taskRepository).count(any(Specification.class));
+		verify(this.taskRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+		verify(this.userRepository, never()).findAllById(any());
 	}
 
 }
