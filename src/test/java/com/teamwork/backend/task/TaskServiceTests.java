@@ -271,4 +271,85 @@ class TaskServiceTests {
 		verify(this.userRepository, never()).findAllById(any());
 	}
 
+	@Test
+	void updateTaskStatusAsNonAssigneeMemberChecksExistenceWithoutRowLockAndPreserves404Before403() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.findAssigneeIdByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.updateTaskStatus(GROUP_ID, TASK_ID, ASSIGNEE_ID, TaskStatus.IN_PROGRESS))
+			.isInstanceOf(BusinessException.class)
+			.satisfies(ex -> {
+				BusinessException businessException = (BusinessException) ex;
+				assertThat(businessException.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND);
+				assertThat(businessException.getMessage()).isEqualTo("Không tìm thấy nhiệm vụ");
+			});
+
+		given(this.taskRepository.findAssigneeIdByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(LEADER_ID));
+
+		assertThatThrownBy(() -> service.updateTaskStatus(GROUP_ID, TASK_ID, ASSIGNEE_ID, TaskStatus.IN_PROGRESS))
+			.isInstanceOf(BusinessException.class)
+			.satisfies(ex -> {
+				BusinessException businessException = (BusinessException) ex;
+				assertThat(businessException.getErrorCode()).isEqualTo(CommonErrorCode.FORBIDDEN);
+				assertThat(businessException.getMessage())
+					.isEqualTo("Chỉ người phụ trách hoặc Trưởng nhóm được cập nhật trạng thái nhiệm vụ");
+			});
+
+		verify(this.taskRepository, never()).findByIdAndGroupIdForUpdate(any(), any());
+	}
+
+	@Test
+	void updateTaskStatusReChecksAssigneeUnderRowLockWhenReassignedConcurrently() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+		Task reassignedTask = new Task(GROUP_ID, "Nhiệm vụ vừa đổi người", null, LocalDate.of(2026, 11, 30), LEADER_ID,
+				LEADER_ID, VN_AFTER_MIDNIGHT_INSTANT);
+		ReflectionTestUtils.setField(reassignedTask, "id", TASK_ID);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.findAssigneeIdByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(ASSIGNEE_ID));
+		given(this.taskRepository.findByIdAndGroupIdForUpdate(TASK_ID, GROUP_ID))
+			.willReturn(Optional.of(reassignedTask));
+
+		assertThatThrownBy(() -> service.updateTaskStatus(GROUP_ID, TASK_ID, ASSIGNEE_ID, TaskStatus.DONE))
+			.isInstanceOf(BusinessException.class)
+			.satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode()).isEqualTo(CommonErrorCode.FORBIDDEN));
+
+		assertThat(reassignedTask.getStatus()).isEqualTo(TaskStatus.TODO);
+		assertThat(reassignedTask.getUpdatedAt()).isEqualTo(VN_AFTER_MIDNIGHT_INSTANT);
+	}
+
+	@Test
+	void updateTaskStatusPreservesTimestampWhenUnchangedAndAdvancesMonotonicallyWhenChanged() {
+		Instant initialAt = Instant.parse("2026-11-30T08:00:00Z");
+		Clock fixedClock = Clock.fixed(initialAt, VIETNAM_ZONE);
+		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
+				fixedClock);
+		Task task = new Task(GROUP_ID, "Cập nhật tiến độ", null, LocalDate.of(2026, 11, 30), ASSIGNEE_ID, LEADER_ID,
+				initialAt);
+		ReflectionTestUtils.setField(task, "id", TASK_ID);
+
+		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
+			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
+		given(this.taskRepository.findAssigneeIdByIdAndGroupId(TASK_ID, GROUP_ID)).willReturn(Optional.of(ASSIGNEE_ID));
+		given(this.taskRepository.findByIdAndGroupIdForUpdate(TASK_ID, GROUP_ID)).willReturn(Optional.of(task));
+		given(this.userRepository.findAllById(Set.of(ASSIGNEE_ID, LEADER_ID)))
+			.willReturn(List.of(this.leader, this.assignee));
+
+		TaskDetailResponse unchanged = service.updateTaskStatus(GROUP_ID, TASK_ID, ASSIGNEE_ID, TaskStatus.TODO);
+		assertThat(unchanged.status()).isEqualTo(TaskStatus.TODO);
+		assertThat(unchanged.updatedAt()).isEqualTo(initialAt);
+
+		TaskDetailResponse updated = service.updateTaskStatus(GROUP_ID, TASK_ID, ASSIGNEE_ID, TaskStatus.IN_PROGRESS);
+		assertThat(updated.status()).isEqualTo(TaskStatus.IN_PROGRESS);
+		assertThat(updated.updatedAt()).isEqualTo(initialAt.plusNanos(1_000));
+	}
+
 }

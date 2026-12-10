@@ -721,6 +721,12 @@ class TaskControllerTests {
 			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", reassignPath))
 			.andExpect(jsonPath("$.errors").doesNotExist());
 
+		String statusEndpointPath = statusPath(taskInGroupB);
+		this.mockMvc
+			.perform(patchJson(statusEndpointPath, this.member, statusBody("IN_PROGRESS")))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", statusEndpointPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
 		String listGroupBPath = tasksPath(this.groupB.getId());
 		this.mockMvc
 			.perform(getAs(listGroupBPath, this.member))
@@ -736,6 +742,7 @@ class TaskControllerTests {
 		Task unchanged = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
 		assertThat(unchanged.getTitle()).isEqualTo("Nhiệm vụ nhóm B");
 		assertThat(unchanged.getAssigneeId()).isEqualTo(this.otherGroupLeader.getId());
+		assertThat(unchanged.getStatus()).isEqualTo(TaskStatus.TODO);
 		assertThat(unchanged.getUpdatedAt()).isEqualTo(taskInGroupB.getUpdatedAt());
 	}
 
@@ -1293,6 +1300,199 @@ class TaskControllerTests {
 
 	private MockHttpServletRequestBuilder getAs(String path, User actor) {
 		return get(path).header(AUTHORIZATION, bearer(actor));
+	}
+
+	// ---------------------------------------------------------------- PATCH /api/groups/{groupId}/tasks/{taskId}/status
+
+	private String statusPath(Task task) {
+		return taskPath(task.getGroupId(), task.getId()) + "/status";
+	}
+
+	private static String statusBody(String status) {
+		return "{\"status\":\"%s\"}".formatted(status);
+	}
+
+	@Test
+	void updateTaskStatusAsAssigneeUpdatesStatusAcrossAllTransitionsAndPreservesIdempotency() throws Exception {
+		Task task = taskAssignedToMember();
+		String path = statusPath(task);
+
+		String inProgressResponse = this.mockMvc
+			.perform(patchJson(path, this.member, statusBody("IN_PROGRESS")))
+			.andExpect(status().isOk())
+			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
+			.andExpect(jsonPath("$.id").value(task.getId()))
+			.andExpect(jsonPath("$.groupId").value(task.getGroupId()))
+			.andExpect(jsonPath("$.title").value(task.getTitle()))
+			.andExpect(jsonPath("$.description").value(task.getDescription()))
+			.andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+			.andExpect(jsonPath("$.dueDate").value(task.getDueDate().toString()))
+			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()))
+			.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
+			.andExpect(jsonPath("$.creator.fullName").value(this.leader.getFullName()))
+			.andExpect(jsonPath("$.createdAt").value(task.getCreatedAt().toString()))
+			.andExpect(jsonPath("$.updatedAt").value(matchesPattern(ISO_UTC_TASK_TIMESTAMP)))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+
+		Task afterInProgress = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterInProgress.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
+		assertThat(afterInProgress.getUpdatedAt()).isAfter(task.getUpdatedAt());
+		assertThat(afterInProgress.getUpdatedAt())
+			.isEqualTo(Instant.parse(JsonPath.<String>read(inProgressResponse, "$.updatedAt")));
+
+		// Gửi trạng thái trùng trạng thái hiện tại -> 200 OK, dữ liệu và updatedAt giữ nguyên
+		this.mockMvc.perform(patchJson(path, this.member, statusBody("IN_PROGRESS")))
+			.andExpect(status().isOk())
+			.andExpect(content().json(inProgressResponse));
+		assertThat(this.taskRepository.findById(task.getId()).orElseThrow().getUpdatedAt())
+			.isEqualTo(afterInProgress.getUpdatedAt());
+
+		// Chuyển tiếp sang DONE rồi chuyển ngược về TODO đều hợp lệ
+		this.mockMvc.perform(patchJson(path, this.member, statusBody("DONE")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("DONE"));
+		Task afterDone = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterDone.getStatus()).isEqualTo(TaskStatus.DONE);
+		assertThat(afterDone.getUpdatedAt()).isAfter(afterInProgress.getUpdatedAt());
+
+		this.mockMvc.perform(patchJson(path, this.member, statusBody("TODO")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("TODO"));
+		Task afterTodo = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterTodo.getStatus()).isEqualTo(TaskStatus.TODO);
+		assertThat(afterTodo.getUpdatedAt()).isAfter(afterDone.getUpdatedAt());
+	}
+
+	@Test
+	void updateTaskStatusAsLeaderSucceedsAndBlocksRemovedFormerAssigneeWith404() throws Exception {
+		Task task = taskAssignedToMember();
+		String path = statusPath(task);
+
+		String leaderUpdateResponse = this.mockMvc
+			.perform(patchJson(path, this.leader, statusBody("IN_PROGRESS")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+
+		Task afterLeaderUpdate = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterLeaderUpdate.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
+		assertThat(afterLeaderUpdate.getUpdatedAt()).isAfter(task.getUpdatedAt());
+		assertThat(afterLeaderUpdate.getUpdatedAt())
+			.isEqualTo(Instant.parse(JsonPath.<String>read(leaderUpdateResponse, "$.updatedAt")));
+
+		// Loại người phụ trách khỏi nhóm: người phụ trách cũ gọi cập nhật trạng thái nhận 404 NOT_FOUND
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		this.mockMvc.perform(patchJson(path, this.member, statusBody("DONE")))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		Task afterRemovedAttempt = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterRemovedAttempt.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
+		assertThat(afterRemovedAttempt.getUpdatedAt()).isEqualTo(afterLeaderUpdate.getUpdatedAt());
+
+		// Trưởng nhóm vẫn cập nhật được trạng thái dù người phụ trách cũ đã rời nhóm
+		this.mockMvc.perform(patchJson(path, this.leader, statusBody("DONE")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("DONE"))
+			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()));
+		Task afterFinalLeaderUpdate = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(afterFinalLeaderUpdate.getStatus()).isEqualTo(TaskStatus.DONE);
+		assertThat(afterFinalLeaderUpdate.getUpdatedAt()).isAfter(afterLeaderUpdate.getUpdatedAt());
+	}
+
+	@Test
+	void updateTaskStatusChecksAuthenticationGroupTaskAndRoleOrder() throws Exception {
+		Task task = taskAssignedToMember();
+		User secondMember = this.userRepository.save(new User("Đỗ Minh Khôi", "second-member@example.com", "$2a$10$hash5"));
+		this.groupMemberRepository.save(new GroupMember(this.groupA, secondMember, GroupRole.MEMBER));
+		Task taskInGroupB = this.taskRepository.save(new Task(this.groupB.getId(), "Nhiệm vụ nhóm B", null,
+				LocalDate.now(this.clock), this.otherGroupLeader.getId(), this.otherGroupLeader.getId(),
+				Instant.parse("2026-01-01T00:00:00Z")));
+
+		String path = statusPath(task);
+		String groupBTaskPath = statusPath(taskInGroupB);
+		String body = statusBody("IN_PROGRESS");
+
+		// 401 khi chưa đăng nhập
+		this.mockMvc.perform(patch(path).contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 404 khi người gọi ngoài nhóm hoặc nhóm không tồn tại
+		for (String groupPath : new String[] { path, taskPath(Long.MAX_VALUE, task.getId()) + "/status" }) {
+			this.mockMvc.perform(patchJson(groupPath, this.outsider, body))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", groupPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+
+		// 404 khi trưởng nhóm nhóm B gọi sang nhiệm vụ nhóm A
+		this.mockMvc.perform(patchJson(path, this.otherGroupLeader, body))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 403 khi là MEMBER trong nhóm nhưng không phải người phụ trách (cả ở nhóm A và nhóm B)
+		this.mockMvc.perform(patchJson(path, secondMember, body))
+			.andExpectAll(problem(403, "FORBIDDEN",
+					"Chỉ người phụ trách hoặc Trưởng nhóm được cập nhật trạng thái nhiệm vụ", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(patchJson(groupBTaskPath, this.leader, body))
+			.andExpectAll(problem(403, "FORBIDDEN",
+					"Chỉ người phụ trách hoặc Trưởng nhóm được cập nhật trạng thái nhiệm vụ", groupBTaskPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 404 khi taskId không tồn tại hoặc thuộc nhóm khác (chạy trước 403 kể cả khi người gọi là MEMBER)
+		for (String missing : new String[] { taskPath(this.groupA.getId(), Long.MAX_VALUE) + "/status",
+				taskPath(this.groupA.getId(), taskInGroupB.getId()) + "/status" }) {
+			this.mockMvc.perform(patchJson(missing, secondMember, body))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missing))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+			this.mockMvc.perform(patchJson(missing, this.leader, body))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missing))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+
+		Task unchangedA = this.taskRepository.findById(task.getId()).orElseThrow();
+		assertThat(unchangedA.getStatus()).isEqualTo(TaskStatus.TODO);
+		assertThat(unchangedA.getUpdatedAt()).isEqualTo(task.getUpdatedAt());
+		Task unchangedB = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
+		assertThat(unchangedB.getStatus()).isEqualTo(TaskStatus.TODO);
+		assertThat(unchangedB.getUpdatedAt()).isEqualTo(taskInGroupB.getUpdatedAt());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "{}", "{\"status\":null}", "{\"status\":\"\"}", "{\"status\":\"   \"}",
+			"{\"status\":\"INVALID\"}", "{\"status\":\"done\"}" })
+	void updateTaskStatusRejectsMissingOrInvalidStatusBeforeGroupCheck(String body) throws Exception {
+		String path = statusPath(taskAssignedToMember());
+		this.mockMvc.perform(patchJson(path, this.outsider, body))
+			.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors", hasSize(1)))
+			.andExpect(jsonPath("$.errors[0].field").value("status"))
+			.andExpect(jsonPath("$.errors[0].message").isNotEmpty());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "{", "{\"status\":123}", "{\"status\":true}", "{\"status\":[]}", "{\"status\":{}}" })
+	void updateTaskStatusRejectsMalformedOrNonStringBody(String body) throws Exception {
+		String path = statusPath(taskAssignedToMember());
+		this.mockMvc.perform(patchJson(path, this.member, body))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/api/groups/x/tasks/1/status", "/api/groups/1/tasks/x/status" })
+	void updateTaskStatusRejectsInvalidPathIds(String path) throws Exception {
+		this.mockMvc.perform(patchJson(path, this.member, statusBody("IN_PROGRESS")))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
 	}
 
 	private MockHttpServletRequestBuilder postJson(String path, User actor, String body) {

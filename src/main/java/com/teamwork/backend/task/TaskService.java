@@ -38,7 +38,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Nghiệp vụ xem, tạo, chỉnh sửa và phân công lại nhiệm vụ của nhóm (UC10, UC11).
+ * Nghiệp vụ xem, tạo, chỉnh sửa, phân công lại và cập nhật trạng thái nhiệm vụ của nhóm (UC10, UC11).
  */
 @Service
 public class TaskService {
@@ -152,6 +152,34 @@ public class TaskService {
 		}
 		if (!task.getAssigneeId().equals(assigneeId)) {
 			task.reassignTo(assigneeId, this.clock.instant());
+		}
+		return toDetailResponse(task);
+	}
+
+	/**
+	 * Cập nhật trạng thái nhiệm vụ {@code taskId} trong nhóm {@code groupId}; cho phép người phụ trách hiện tại hoặc
+	 * trưởng nhóm thực hiện, giữ thứ tự {@code 404 -> 403} và không đổi {@code updatedAt} khi trạng thái không đổi.
+	 */
+	@Transactional
+	public TaskDetailResponse updateTaskStatus(Long groupId, Long taskId, Long currentUserId, TaskStatus status) {
+		GroupMembership membership = this.groupAccessService.requireMember(groupId, currentUserId);
+		if (!membership.isLeader()) {
+			// Kiểm tra tồn tại và quyền phụ trách không khóa dòng trước để giữ thứ tự 404 -> 403 và tránh MEMBER không có quyền chiếm khóa
+			Long assigneeId = this.taskRepository.findAssigneeIdByIdAndGroupId(taskId, groupId)
+				.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
+			if (!assigneeId.equals(currentUserId)) {
+				throw new BusinessException(CommonErrorCode.FORBIDDEN,
+						"Chỉ người phụ trách hoặc Trưởng nhóm được cập nhật trạng thái nhiệm vụ");
+			}
+		}
+		Task task = this.taskRepository.findByIdAndGroupIdForUpdate(taskId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhiệm vụ"));
+		if (!membership.isLeader() && !task.getAssigneeId().equals(currentUserId)) {
+			throw new BusinessException(CommonErrorCode.FORBIDDEN,
+					"Chỉ người phụ trách hoặc Trưởng nhóm được cập nhật trạng thái nhiệm vụ");
+		}
+		if (task.getStatus() != status) {
+			task.changeStatus(status, this.clock.instant());
 		}
 		return toDetailResponse(task);
 	}

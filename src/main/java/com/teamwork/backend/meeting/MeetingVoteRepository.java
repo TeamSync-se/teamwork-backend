@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface MeetingVoteRepository extends JpaRepository<MeetingVote, Long> {
 
+	List<MeetingVote> findBySlotIdIn(Collection<Long> slotIds);
+
 	List<MeetingVote> findByUserIdAndSlotIdIn(Long userId, Collection<Long> slotIds);
 
 	@Modifying(flushAutomatically = true)

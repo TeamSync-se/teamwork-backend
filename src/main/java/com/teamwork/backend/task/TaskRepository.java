@@ -22,4 +22,11 @@ public interface TaskRepository extends JpaRepository<Task, Long>, JpaSpecificat
 	@Query("select t from Task t where t.id = :id and t.groupId = :groupId")
 	Optional<Task> findByIdAndGroupIdForUpdate(@Param("id") Long id, @Param("groupId") Long groupId);
 
+	/**
+	 * Lấy {@code assigneeId} của nhiệm vụ theo cặp {@code id} và {@code groupId} mà không khóa dòng và không nạp
+	 * thực thể {@link Task} vào persistence context trước bước khóa cập nhật.
+	 */
+	@Query("select t.assigneeId from Task t where t.id = :id and t.groupId = :groupId")
+	Optional<Long> findAssigneeIdByIdAndGroupId(@Param("id") Long id, @Param("groupId") Long groupId);
+
 }
