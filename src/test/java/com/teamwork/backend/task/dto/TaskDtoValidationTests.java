@@ -186,6 +186,52 @@ class TaskDtoValidationTests {
 	}
 
 	@Test
+	void updateTaskStatusRequestAcceptsValidStatusesAndRejectsMissingOrInvalidValues() {
+		for (TaskStatus expected : TaskStatus.values()) {
+			UpdateTaskStatusRequest valid = JSON_MAPPER.readValue("""
+					{"status": "%s"}
+					""".formatted(expected.name()), UpdateTaskStatusRequest.class);
+			assertThat(validator.validate(valid)).isEmpty();
+			assertThat(valid.toTaskStatus()).isEqualTo(expected);
+		}
+
+		for (String missingJson : new String[] { "{}", "{\"status\": null}" }) {
+			UpdateTaskStatusRequest missing = JSON_MAPPER.readValue(missingJson, UpdateTaskStatusRequest.class);
+			assertThat(validator.validate(missing)).singleElement().satisfies(v -> {
+				assertThat(v.getPropertyPath().toString()).isEqualTo("status");
+				assertThat(v.getMessage()).isEqualTo("Trạng thái không được để trống");
+			});
+		}
+
+		for (String invalidValue : new String[] { "", "   ", "INVALID", "done", " TODO " }) {
+			UpdateTaskStatusRequest invalid = new UpdateTaskStatusRequest(invalidValue);
+			assertThat(validator.validate(invalid)).singleElement().satisfies(v -> {
+				assertThat(v.getPropertyPath().toString()).isEqualTo("status");
+				assertThat(v.getMessage()).isEqualTo("Trạng thái phải là một trong các giá trị TODO, IN_PROGRESS, DONE");
+			});
+		}
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidStatusJsonPayloads")
+	void updateTaskStatusRequestRejectsMalformedOrNonStringJson(String json) {
+		assertThatThrownBy(() -> JSON_MAPPER.readValue(json, UpdateTaskStatusRequest.class))
+			.isInstanceOf(JacksonException.class);
+	}
+
+	static Stream<String> invalidStatusJsonPayloads() {
+		return Stream.of("{", "[]", """
+				{"status": 123}
+				""", """
+				{"status": true}
+				""", """
+				{"status": ["DONE"]}
+				""", """
+				{"status": {"value": "DONE"}}
+				""");
+	}
+
+	@Test
 	void taskDetailResponseSerializesAllTenFieldsIncludingNullDescription() {
 		TaskDetailResponse response = new TaskDetailResponse(12L, 3L, "Thiết kế giao diện", null, TaskStatus.TODO,
 				LocalDate.of(2026, 11, 30), new TaskUserSummaryResponse(2L, "Phạm Đức An"),

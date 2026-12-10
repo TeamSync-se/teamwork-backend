@@ -93,6 +93,15 @@ public class Task {
 
 	void reassignTo(Long assigneeId, Instant now) {
 		this.assigneeId = assigneeId;
+		advanceUpdatedAt(now);
+	}
+
+	void changeStatus(TaskStatus status, Instant now) {
+		this.status = status;
+		advanceUpdatedAt(now);
+	}
+
+	private void advanceUpdatedAt(Instant now) {
 		Instant timestamp = now.truncatedTo(ChronoUnit.MICROS);
 		this.updatedAt = timestamp.isAfter(this.updatedAt) ? timestamp : this.updatedAt.plus(1, ChronoUnit.MICROS);
 	}
