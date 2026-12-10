@@ -5,6 +5,7 @@ import com.teamwork.backend.task.dto.CreateTaskRequest;
 import com.teamwork.backend.task.dto.ReassignTaskRequest;
 import com.teamwork.backend.task.dto.TaskDetailResponse;
 import com.teamwork.backend.task.dto.UpdateTaskRequest;
+import com.teamwork.backend.task.dto.UpdateTaskStatusRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -16,7 +17,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API tạo, sửa và phân công lại nhiệm vụ trong nhóm làm việc, theo mục 3, 6 và 7 của {@code docs/api/tasks.md}.
+ * API tạo, sửa, phân công lại và cập nhật trạng thái nhiệm vụ trong nhóm làm việc, theo mục 3, 6, 7 và 8 của
+ * {@code docs/api/tasks.md}.
  */
 @RestController
 @RequestMapping("/api/groups/{groupId}/tasks")
@@ -45,6 +47,12 @@ public class TaskController {
 	public TaskDetailResponse reassign(@CurrentUserId Long userId, @PathVariable Long groupId, @PathVariable Long taskId,
 			@Valid @RequestBody ReassignTaskRequest request) {
 		return this.taskService.reassignTask(groupId, taskId, userId, request.assigneeId());
+	}
+
+	@PatchMapping("/{taskId}/status")
+	public TaskDetailResponse updateStatus(@CurrentUserId Long userId, @PathVariable Long groupId,
+			@PathVariable Long taskId, @Valid @RequestBody UpdateTaskStatusRequest request) {
+		return this.taskService.updateTaskStatus(groupId, taskId, userId, request.toTaskStatus());
 	}
 
 }
