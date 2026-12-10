@@ -18,9 +18,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.teamwork.backend.common.access.GroupAccessService;
+import com.teamwork.backend.common.access.GroupMembership;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.meeting.dto.ConfirmMeetingRequest;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingSummaryResponse;
@@ -32,6 +34,7 @@ import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
 import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
 import com.teamwork.backend.meeting.dto.TimeSlotResponse;
+import com.teamwork.backend.meeting.port.MeetingConfirmedEvent;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
@@ -347,6 +350,78 @@ public class MeetingService {
 
 		return new MeetingVotesSummaryResponse(meeting.getId(), meeting.getStatus(), activeParticipantIds.size(),
 				activeVoterIds.size(), mySelectedSlotIds, participants, timeSlots);
+	}
+
+	/**
+	 * Chốt lịch họp chính thức (UC15, #30). Chỉ người tạo cuộc họp hoặc Trưởng nhóm mới được chốt bất kỳ khung
+	 * giờ chưa kết thúc nào của cuộc họp; khóa dòng {@code meetings} để chống tranh chấp với request chốt hoặc
+	 * bình chọn đồng thời.
+	 */
+	@Transactional
+	public MeetingDetailResponse confirmMeeting(Long groupId, Long meetingId, Long currentUserId,
+			ConfirmMeetingRequest request) {
+		GroupMembership membership = this.groupAccessService.requireMember(groupId, currentUserId);
+
+		Meeting meeting = this.meetingRepository.findByIdAndGroupIdForUpdate(meetingId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy cuộc họp"));
+
+		if (!membership.isLeader() && !meeting.getCreatorId().equals(currentUserId)) {
+			throw new BusinessException(CommonErrorCode.FORBIDDEN,
+					"Chỉ người tạo cuộc họp hoặc Trưởng nhóm được chốt lịch");
+		}
+
+		if (meeting.getStatus() == MeetingStatus.CONFIRMED) {
+			throw new BusinessException(MeetingErrorCode.MEETING_ALREADY_CONFIRMED,
+					"Cuộc họp đã chốt lịch, không thể chốt lại");
+		}
+
+		List<MeetingTimeSlot> orderedSlots = this.meetingTimeSlotRepository
+			.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meetingId);
+		MeetingTimeSlot confirmedSlot = orderedSlots.stream()
+			.filter((slot) -> slot.getId().equals(request.confirmedSlotId()))
+			.findFirst()
+			.orElseThrow(() -> new BusinessException(MeetingErrorCode.INVALID_SLOT_SELECTION));
+
+		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.MICROS);
+		if (!confirmedSlot.getEndTime().isAfter(now)) {
+			throw new BusinessException(MeetingErrorCode.INVALID_TIME_SLOT, "Khung giờ được chọn đã kết thúc");
+		}
+
+		String resolvedExternalLink = resolveExternalLink(meeting.getExternalLink(), request.externalLink());
+		meeting.confirm(confirmedSlot.getId(), resolvedExternalLink, now);
+		this.meetingRepository.save(meeting);
+
+		Set<Long> participantIds = this.meetingParticipantRepository.findByMeetingId(meetingId)
+			.stream()
+			.map(MeetingParticipant::getUserId)
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		Set<Long> activeParticipantIds = participantIds.isEmpty() ? Set.of()
+				: this.groupAccessService.filterMemberIds(groupId, participantIds);
+
+		// Nạp đủ cả người tạo (kể cả khi đã rời nhóm) và người chốt lịch (LEADER có thể không được mời)
+		Set<Long> userIdsToLoad = new LinkedHashSet<>(activeParticipantIds);
+		userIdsToLoad.add(meeting.getCreatorId());
+		userIdsToLoad.add(currentUserId);
+		Map<Long, User> usersById = loadUsersById(userIdsToLoad);
+
+		MeetingUserSummaryResponse actor = toUserSummary(usersById, currentUserId);
+		Set<Long> recipients = activeParticipantIds.stream()
+			.filter((id) -> !id.equals(currentUserId))
+			.collect(Collectors.toUnmodifiableSet());
+		if (!recipients.isEmpty()) {
+			this.eventPublisher.publishEvent(new MeetingConfirmedEvent(meeting.getId(), groupId, meeting.getTitle(),
+					confirmedSlot.getId(), confirmedSlot.getStartTime(), confirmedSlot.getEndTime(), actor.id(),
+					actor.fullName(), recipients));
+		}
+
+		return buildDetailResponse(meeting, currentUserId, activeParticipantIds, orderedSlots, usersById);
+	}
+
+	private static String resolveExternalLink(String currentLink, String requestedLink) {
+		if (requestedLink == null) {
+			return currentLink;
+		}
+		return requestedLink.isEmpty() ? null : requestedLink;
 	}
 
 	private static List<NormalizedSlot> validateAndNormalizeSlots(List<TimeSlotRequest> slotRequests, Instant now) {

@@ -28,6 +28,7 @@ import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.page.PageResponse;
 import com.teamwork.backend.group.GroupRole;
+import com.teamwork.backend.meeting.dto.ConfirmMeetingRequest;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
 import com.teamwork.backend.meeting.dto.MeetingSummaryResponse;
@@ -38,6 +39,7 @@ import com.teamwork.backend.meeting.dto.MeetingVotesSummaryResponse;
 import com.teamwork.backend.meeting.dto.SubmitVotesRequest;
 import com.teamwork.backend.meeting.dto.SubmitVotesResponse;
 import com.teamwork.backend.meeting.dto.TimeSlotRequest;
+import com.teamwork.backend.meeting.port.MeetingConfirmedEvent;
 import com.teamwork.backend.meeting.port.MeetingInvitedEvent;
 import com.teamwork.backend.meeting.port.MeetingNotificationEventListener;
 import com.teamwork.backend.meeting.port.MeetingNotificationPort;
@@ -496,6 +498,159 @@ class MeetingServiceTests {
 		verify(this.voteRepository).findBySlotIdIn(List.of(101L));
 		verify(this.groupAccessService).filterMemberIds(GROUP_ID, Set.of(1L));
 		verify(this.meetingRepository, never()).save(any());
+	}
+
+	@Test
+	void confirmMeetingEnforcesErrorOrderAndRejectsInvalidStates() {
+		// 1. Không thuộc nhóm -> 404 trước khi chạm MeetingRepository
+		BusinessException notFoundGroup = new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm");
+		given(this.groupAccessService.requireMember(GROUP_ID, 99L)).willThrow(notFoundGroup);
+		assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 99L,
+				new ConfirmMeetingRequest(101L, null)))
+			.isSameAs(notFoundGroup);
+		verify(this.meetingRepository, never()).findByIdAndGroupIdForUpdate(any(), any());
+
+		// 2. Cuộc họp không tồn tại hoặc thuộc nhóm khác -> 404
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID)).willReturn(Optional.empty());
+		assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+				new ConfirmMeetingRequest(101L, null)))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+
+		// 3. Thành viên thường không phải creator (kể cả khi cuộc họp đã CONFIRMED) -> 403 FORBIDDEN trước 409
+		Meeting confirmedMeeting = new Meeting(GROUP_ID, 1L, "Họp đã chốt", null, "https://meet.google.com/old", NOW);
+		ReflectionTestUtils.setField(confirmedMeeting, "id", MEETING_ID);
+		ReflectionTestUtils.setField(confirmedMeeting, "status", MeetingStatus.CONFIRMED);
+		ReflectionTestUtils.setField(confirmedMeeting, "confirmedSlotId", 101L);
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(confirmedMeeting));
+		given(this.groupAccessService.requireMember(GROUP_ID, 2L))
+			.willReturn(new GroupMembership(GROUP_ID, 2L, GroupRole.MEMBER));
+		assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 2L,
+				new ConfirmMeetingRequest(999L, null)))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.FORBIDDEN));
+
+		// 4. Creator gọi khi đã CONFIRMED -> 409 MEETING_ALREADY_CONFIRMED trước 400 INVALID_SLOT_SELECTION
+		assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+				new ConfirmMeetingRequest(999L, null)))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.MEETING_ALREADY_CONFIRMED));
+
+		// 5. Đang VOTING nhưng confirmedSlotId không thuộc cuộc họp -> 400 INVALID_SLOT_SELECTION
+		Meeting votingMeeting = new Meeting(GROUP_ID, 1L, "Họp", null, null, NOW);
+		ReflectionTestUtils.setField(votingMeeting, "id", MEETING_ID);
+		MeetingTimeSlot endedAtNow = slotWithId(101L, "2026-11-26T06:00:00Z", "2026-11-26T07:00:00Z");
+		MeetingTimeSlot endedBeforeNow = slotWithId(102L, "2026-11-26T05:00:00Z", "2026-11-26T06:59:59Z");
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(votingMeeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(endedBeforeNow, endedAtNow));
+		assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+				new ConfirmMeetingRequest(999L, null)))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.INVALID_SLOT_SELECTION));
+
+		// 6. Khung giờ đã kết thúc (endTime <= NOW) -> 400 INVALID_TIME_SLOT
+		for (Long expiredSlotId : List.of(101L, 102L)) {
+			assertThatThrownBy(() -> this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+					new ConfirmMeetingRequest(expiredSlotId, null)))
+				.isInstanceOfSatisfying(BusinessException.class,
+						(ex) -> assertThat(ex.getErrorCode()).isEqualTo(MeetingErrorCode.INVALID_TIME_SLOT));
+		}
+		verify(this.meetingRepository, never()).save(any());
+		verify(this.eventPublisher, never()).publishEvent(any());
+	}
+
+	@Test
+	void confirmMeetingByUninvitedLeaderWhenCreatorLeftLoadsCreatorFiltersRecipientsAndPopulatesTimes() {
+		Meeting meeting = new Meeting(GROUP_ID, 1L, "Họp sprint", "Mô tả", "https://meet.google.com/old", NOW);
+		ReflectionTestUtils.setField(meeting, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+		MeetingTimeSlot slot2 = slotWithId(102L, "2026-11-28T07:00:00Z", "2026-11-28T08:00:00Z");
+
+		// Creator (1L) đã rời nhóm; LEADER (3L) không nằm trong meeting_participants
+		given(this.groupAccessService.requireMember(GROUP_ID, 3L))
+			.willReturn(new GroupMembership(GROUP_ID, 3L, GroupRole.LEADER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(meeting));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1, slot2));
+		given(this.participantRepository.findByMeetingId(MEETING_ID))
+			.willReturn(List.of(new MeetingParticipant(MEETING_ID, 1L), new MeetingParticipant(MEETING_ID, 2L)));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(1L, 2L))).willReturn(Set.of(2L));
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(this.user1, this.user2, this.user3));
+
+		MeetingDetailResponse response = this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 3L,
+				new ConfirmMeetingRequest(102L, null));
+
+		assertThat(response.status()).isEqualTo(MeetingStatus.CONFIRMED);
+		assertThat(response.confirmedSlotId()).isEqualTo(102L);
+		assertThat(response.confirmedStartTime()).isEqualTo(Instant.parse("2026-11-28T07:00:00Z"));
+		assertThat(response.confirmedEndTime()).isEqualTo(Instant.parse("2026-11-28T08:00:00Z"));
+		assertThat(response.externalLink()).isEqualTo("https://meet.google.com/old");
+		assertThat(response.creator()).isEqualTo(new MeetingUserSummaryResponse(1L, "Nguyễn Văn An"));
+		assertThat(response.isInvited()).isFalse();
+		assertThat(response.totalInvited()).isEqualTo(1);
+		assertThat(response.participants()).containsExactly(new MeetingUserSummaryResponse(2L, "Hoàng Văn Dũng"));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Set<Long>> loadedUsersCaptor = ArgumentCaptor.forClass(Set.class);
+		verify(this.userRepository).findAllById(loadedUsersCaptor.capture());
+		assertThat(loadedUsersCaptor.getValue()).containsExactlyInAnyOrder(1L, 2L, 3L);
+
+		ArgumentCaptor<MeetingConfirmedEvent> eventCaptor = ArgumentCaptor.forClass(MeetingConfirmedEvent.class);
+		verify(this.eventPublisher).publishEvent(eventCaptor.capture());
+		assertThat(eventCaptor.getValue().confirmedByUserId()).isEqualTo(3L);
+		assertThat(eventCaptor.getValue().confirmedByFullName()).isEqualTo("Lê Hoàng Đặng");
+		assertThat(eventCaptor.getValue().confirmedSlotId()).isEqualTo(102L);
+		assertThat(eventCaptor.getValue().recipientUserIds()).containsExactly(2L);
+	}
+
+	@Test
+	void confirmMeetingClearsOrUpdatesExternalLinkAndSkipsEventWhenOnlyActorActive() {
+		Meeting meetingToClear = new Meeting(GROUP_ID, 1L, "Họp", null, "https://meet.google.com/old", NOW);
+		ReflectionTestUtils.setField(meetingToClear, "id", MEETING_ID);
+		MeetingTimeSlot slot1 = slotWithId(101L, "2026-11-28T02:00:00Z", "2026-11-28T03:00:00Z");
+
+		given(this.groupAccessService.requireMember(GROUP_ID, 1L))
+			.willReturn(new GroupMembership(GROUP_ID, 1L, GroupRole.LEADER));
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(meetingToClear));
+		given(this.slotRepository.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(MEETING_ID))
+			.willReturn(List.of(slot1));
+		given(this.participantRepository.findByMeetingId(MEETING_ID))
+			.willReturn(List.of(new MeetingParticipant(MEETING_ID, 1L)));
+		given(this.groupAccessService.filterMemberIds(GROUP_ID, Set.of(1L))).willReturn(Set.of(1L));
+		given(this.userRepository.findAllById(anyCollection())).willReturn(List.of(this.user1));
+
+		MeetingDetailResponse cleared = this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+				new ConfirmMeetingRequest(101L, "   "));
+		assertThat(cleared.externalLink()).isNull();
+		verify(this.eventPublisher, never()).publishEvent(any());
+
+		Meeting meetingToOverwrite = new Meeting(GROUP_ID, 1L, "Họp 2", null, "https://meet.google.com/old", NOW);
+		ReflectionTestUtils.setField(meetingToOverwrite, "id", MEETING_ID);
+		given(this.meetingRepository.findByIdAndGroupIdForUpdate(MEETING_ID, GROUP_ID))
+			.willReturn(Optional.of(meetingToOverwrite));
+		MeetingDetailResponse overwritten = this.meetingService.confirmMeeting(GROUP_ID, MEETING_ID, 1L,
+				new ConfirmMeetingRequest(101L, "  https://meet.google.com/new  "));
+		assertThat(overwritten.externalLink()).isEqualTo("https://meet.google.com/new");
+	}
+
+	@Test
+	void notificationListenerSwallowsRuntimeErrorsOnConfirmedEvent() {
+		MeetingNotificationPort port = mock(MeetingNotificationPort.class);
+		doThrow(new IllegalStateException("Lỗi thông báo")).when(port).notifyMeetingConfirmed(any());
+		MeetingNotificationEventListener listener = new MeetingNotificationEventListener(port);
+
+		listener.onMeetingConfirmed(new MeetingConfirmedEvent(MEETING_ID, GROUP_ID, "Họp", 101L,
+				Instant.parse("2026-11-28T02:00:00Z"), Instant.parse("2026-11-28T03:00:00Z"), 1L, "Nguyễn Văn An",
+				Set.of(2L)));
+
+		verify(port).notifyMeetingConfirmed(any());
 	}
 
 	@Test

@@ -68,6 +68,17 @@ public class Meeting {
 		this.updatedAt = timestamp;
 	}
 
+	/**
+	 * Chốt lịch họp chính thức sang trạng thái {@link MeetingStatus#CONFIRMED} với khung giờ và liên kết ngoài
+	 * đã xác định.
+	 */
+	public void confirm(Long confirmedSlotId, String externalLink, Instant now) {
+		this.status = MeetingStatus.CONFIRMED;
+		this.confirmedSlotId = confirmedSlotId;
+		this.externalLink = externalLink;
+		this.updatedAt = now.truncatedTo(ChronoUnit.SECONDS);
+	}
+
 	public Long getId() {
 		return this.id;
 	}

@@ -14,4 +14,8 @@ public class NoOpMeetingNotificationAdapter implements MeetingNotificationPort {
 	public void notifyMeetingInvited(MeetingInvitedEvent event) {
 	}
 
+	@Override
+	public void notifyMeetingConfirmed(MeetingConfirmedEvent event) {
+	}
+
 }

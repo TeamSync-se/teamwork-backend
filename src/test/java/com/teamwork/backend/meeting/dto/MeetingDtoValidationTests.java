@@ -170,6 +170,70 @@ class MeetingDtoValidationTests {
 		}
 	}
 
+	@Test
+	void confirmMeetingRequestDistinguishesNullBlankAndValidExternalLinkAndValidatesFields() {
+		ConfirmMeetingRequest omittedLink = new ConfirmMeetingRequest(102L, null);
+		assertThat(omittedLink.externalLink()).isNull();
+		assertNoViolations(omittedLink);
+
+		ConfirmMeetingRequest emptyLink = new ConfirmMeetingRequest(102L, "");
+		assertThat(emptyLink.externalLink()).isEmpty();
+		assertNoViolations(emptyLink);
+
+		ConfirmMeetingRequest blankLink = new ConfirmMeetingRequest(102L, "   ");
+		assertThat(blankLink.externalLink()).isEmpty();
+		assertNoViolations(blankLink);
+
+		ConfirmMeetingRequest trimmedLink = new ConfirmMeetingRequest(102L, "  https://meet.google.com/abc-xyz  ");
+		assertThat(trimmedLink.externalLink()).isEqualTo("https://meet.google.com/abc-xyz");
+		assertNoViolations(trimmedLink);
+
+		ConfirmMeetingRequest missingSlot = new ConfirmMeetingRequest(null, "https://meet.google.com/abc");
+		assertSingleViolation(missingSlot, "confirmedSlotId", "Khung giờ chính thức không được để trống");
+
+		ConfirmMeetingRequest tooLongLink = new ConfirmMeetingRequest(102L,
+				"https://example.com/" + "a".repeat(490));
+		assertSingleViolation(tooLongLink, "externalLink", "Liên kết họp trực tuyến tối đa 500 ký tự");
+
+		for (String badUrl : List.of("ftp://example.com", "javascript:alert(1)", "https://", "meet.google.com/abc",
+				"https://example.com/room 1", "https://user:pass@meet.google.com/abc")) {
+			ConfirmMeetingRequest invalidLink = new ConfirmMeetingRequest(102L, badUrl);
+			assertSingleViolation(invalidLink, "externalLink",
+					"Liên kết họp trực tuyến phải là URL bắt đầu bằng http:// hoặc https://");
+		}
+	}
+
+	@Test
+	void confirmMeetingRequestJsonDeserializationRequiresStrictTypes() {
+		ConfirmMeetingRequest withoutLink = JSON_MAPPER.readValue("{\"confirmedSlotId\":102}",
+				ConfirmMeetingRequest.class);
+		assertThat(withoutLink.confirmedSlotId()).isEqualTo(102L);
+		assertThat(withoutLink.externalLink()).isNull();
+
+		ConfirmMeetingRequest withNullLink = JSON_MAPPER.readValue(
+				"{\"confirmedSlotId\":102,\"externalLink\":null}", ConfirmMeetingRequest.class);
+		assertThat(withNullLink.externalLink()).isNull();
+
+		ConfirmMeetingRequest withBlankLink = JSON_MAPPER.readValue(
+				"{\"confirmedSlotId\":102,\"externalLink\":\"   \"}", ConfirmMeetingRequest.class);
+		assertThat(withBlankLink.externalLink()).isEmpty();
+
+		ConfirmMeetingRequest withValidLink = JSON_MAPPER.readValue(
+				"{\"confirmedSlotId\":102,\"externalLink\":\"  https://meet.google.com/abc  \"}",
+				ConfirmMeetingRequest.class);
+		assertThat(withValidLink.externalLink()).isEqualTo("https://meet.google.com/abc");
+
+		for (String badJson : List.of("{\"confirmedSlotId\":\"102\"}", "{\"confirmedSlotId\":102.5}",
+				"{\"confirmedSlotId\":true}", "{\"confirmedSlotId\":[102]}",
+				"{\"confirmedSlotId\":102,\"externalLink\":123}",
+				"{\"confirmedSlotId\":102,\"externalLink\":true}",
+				"{\"confirmedSlotId\":102,\"externalLink\":[]}",
+				"{\"confirmedSlotId\":102,\"externalLink\":{}}")) {
+			assertThatThrownBy(() -> JSON_MAPPER.readValue(badJson, ConfirmMeetingRequest.class))
+				.isInstanceOf(RuntimeException.class);
+		}
+	}
+
 	private static <T> void assertNoViolations(T target) {
 		BeanPropertyBindingResult errors = new BeanPropertyBindingResult(target, target.getClass().getSimpleName());
 		validator.validate(target, errors);

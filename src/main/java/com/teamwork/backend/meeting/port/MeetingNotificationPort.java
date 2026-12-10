@@ -16,4 +16,13 @@ public interface MeetingNotificationPort {
 	 */
 	void notifyMeetingInvited(MeetingInvitedEvent event);
 
+	/**
+	 * Gửi thông báo chốt lịch họp ({@code MEETING_CONFIRMED}) sau khi giao dịch chốt lịch đã commit.
+	 * <p>
+	 * Tương tự {@link #notifyMeetingInvited(MeetingInvitedEvent)}, khi nối adapter thật của #26 cần chạy thao tác
+	 * ghi thông báo trong {@code @Transactional(propagation = Propagation.REQUIRES_NEW)} để dữ liệu thông báo được
+	 * commit riêng, không làm hỏng thao tác chốt lịch nếu dịch vụ thông báo gặp lỗi.
+	 */
+	void notifyMeetingConfirmed(MeetingConfirmedEvent event);
+
 }
