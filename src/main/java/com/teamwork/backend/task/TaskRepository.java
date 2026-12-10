@@ -4,11 +4,12 @@ import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface TaskRepository extends JpaRepository<Task, Long> {
+public interface TaskRepository extends JpaRepository<Task, Long>, JpaSpecificationExecutor<Task> {
 
 	/** Tìm nhiệm vụ theo cặp {@code id} và {@code groupId} để không làm lộ nhiệm vụ của nhóm khác. */
 	Optional<Task> findByIdAndGroupId(Long id, Long groupId);

@@ -8,6 +8,7 @@ import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -55,6 +56,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -725,6 +727,18 @@ class TaskControllerTests {
 			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", statusEndpointPath))
 			.andExpect(jsonPath("$.errors").doesNotExist());
 
+		String listGroupBPath = tasksPath(this.groupB.getId());
+		this.mockMvc
+			.perform(getAs(listGroupBPath, this.member))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", listGroupBPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		String detailGroupBPath = taskPath(this.groupB.getId(), taskInGroupB.getId());
+		this.mockMvc
+			.perform(getAs(detailGroupBPath, this.member))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", detailGroupBPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
 		Task unchanged = this.taskRepository.findById(taskInGroupB.getId()).orElseThrow();
 		assertThat(unchanged.getTitle()).isEqualTo("Nhiệm vụ nhóm B");
 		assertThat(unchanged.getAssigneeId()).isEqualTo(this.otherGroupLeader.getId());
@@ -982,6 +996,310 @@ class TaskControllerTests {
 		this.mockMvc.perform(patchJson(path, this.leader, assigneeBody(this.member.getId())))
 			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
 			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
+	// ---------------------------------------------------------------- GET /api/groups/{groupId}/tasks & /{taskId}
+
+	private Task saveTask(WorkGroup group, String title, String description, LocalDate dueDate, TaskStatus status,
+			User assignee, User creator, Instant createdAt) {
+		Task task = new Task(group.getId(), title, description, dueDate, assignee.getId(), creator.getId(), createdAt);
+		ReflectionTestUtils.setField(task, "status", status);
+		return this.taskRepository.save(task);
+	}
+
+	@Test
+	void listTasksReturnsSortedSevenFieldSummariesForLeaderAndMemberAndPreservesFormerAssignee() throws Exception {
+		Instant t1 = Instant.parse("2026-11-20T03:00:00Z");
+		Instant t2 = Instant.parse("2026-11-21T04:00:00Z");
+		Instant t3 = Instant.parse("2026-11-22T05:00:00Z");
+
+		// Cố ý chèn không theo thứ tự dueDate để xác minh sắp xếp dueDate ↑ rồi id ↑
+		Task laterSameDateFirst = saveTask(this.groupA, "Nhiệm vụ hạn sau #1", "Mô tả ẩn khỏi danh sách",
+				LocalDate.of(2026, 11, 30), TaskStatus.IN_PROGRESS, this.member, this.leader, t1);
+		Task laterSameDateSecond = saveTask(this.groupA, "Nhiệm vụ hạn sau #2", null, LocalDate.of(2026, 11, 30),
+				TaskStatus.TODO, this.leader, this.leader, t2);
+		Task earliest = saveTask(this.groupA, "Nhiệm vụ gấp nhất", "Mô tả gấp", LocalDate.of(2026, 11, 25),
+				TaskStatus.DONE, this.member, this.leader, t3);
+		// Nhiệm vụ thuộc nhóm khác không được xuất hiện trong danh sách nhóm A
+		saveTask(this.groupB, "Nhiệm vụ nhóm B", null, LocalDate.of(2026, 11, 20), TaskStatus.TODO,
+				this.otherGroupLeader, this.otherGroupLeader, t1);
+
+		String path = tasksPath(this.groupA.getId());
+		for (User actor : new User[] { this.member, this.leader }) {
+			this.mockMvc.perform(getAs(path, actor))
+				.andExpect(status().isOk())
+				.andExpect(content().contentType(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.page").value(0))
+				.andExpect(jsonPath("$.size").value(20))
+				.andExpect(jsonPath("$.totalItems").value(3))
+				.andExpect(jsonPath("$.totalPages").value(1))
+				.andExpect(jsonPath("$.items", hasSize(3)))
+				.andExpect(jsonPath("$.items[0].id").value(earliest.getId()))
+				.andExpect(jsonPath("$.items[0].title").value("Nhiệm vụ gấp nhất"))
+				.andExpect(jsonPath("$.items[0].status").value("DONE"))
+				.andExpect(jsonPath("$.items[0].dueDate").value("2026-11-25"))
+				.andExpect(jsonPath("$.items[0].assignee.id").value(this.member.getId()))
+				.andExpect(jsonPath("$.items[0].assignee.fullName").value(this.member.getFullName()))
+				.andExpect(jsonPath("$.items[0].creator.id").value(this.leader.getId()))
+				.andExpect(jsonPath("$.items[0].creator.fullName").value(this.leader.getFullName()))
+				.andExpect(jsonPath("$.items[0].createdAt").value(t3.toString()))
+				.andExpect(jsonPath("$.items[0].description").doesNotExist())
+				.andExpect(jsonPath("$.items[0].updatedAt").doesNotExist())
+				.andExpect(jsonPath("$.items[0].groupId").doesNotExist())
+				.andExpect(jsonPath("$.items[1].id").value(laterSameDateFirst.getId()))
+				.andExpect(jsonPath("$.items[2].id").value(laterSameDateSecond.getId()));
+		}
+
+		// Thành viên cũ bị loại khỏi nhóm: trưởng nhóm vẫn xem được tên người phụ trách cũ, còn người bị loại nhận 404
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		this.mockMvc.perform(getAs(path, this.leader))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[0].assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.items[0].assignee.fullName").value(this.member.getFullName()));
+		this.mockMvc.perform(getAs(path, this.member))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
+	@Test
+	void listTasksFiltersByQueryStatusAssigneeCombinesFiltersAndPaginates() throws Exception {
+		Instant created = Instant.parse("2026-11-20T08:00:00Z");
+		Task t1 = saveTask(this.groupA, "Thiết kế giao diện đăng nhập", null, LocalDate.of(2026, 11, 25),
+				TaskStatus.TODO, this.member, this.leader, created);
+		Task t2 = saveTask(this.groupA, "Kiểm thử đăng nhập 100%", null, LocalDate.of(2026, 11, 26),
+				TaskStatus.IN_PROGRESS, this.member, this.leader, created);
+		Task t3 = saveTask(this.groupA, "Thiết kế cơ sở dữ liệu task_1", null, LocalDate.of(2026, 11, 27),
+				TaskStatus.IN_PROGRESS, this.leader, this.leader, created);
+		Task t4 = saveTask(this.groupA, "Triển khai đăng nhập Google", null, LocalDate.of(2026, 11, 28),
+				TaskStatus.DONE, this.member, this.leader, created);
+		Task t5 = saveTask(this.groupA, "Viết tài liệu báo cáo", null, LocalDate.of(2026, 11, 29),
+				TaskStatus.TODO, this.leader, this.leader, created);
+
+		String path = tasksPath(this.groupA.getId());
+
+		// Tìm theo q không phân biệt hoa thường (gồm dấu tiếng Việt) và bỏ khoảng trắng hai đầu
+		this.mockMvc.perform(getAs(path, this.member).param("q", "  ĐĂNG NHẬP  "))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(3))
+			.andExpect(jsonPath("$.items[0].id").value(t1.getId()))
+			.andExpect(jsonPath("$.items[1].id").value(t2.getId()))
+			.andExpect(jsonPath("$.items[2].id").value(t4.getId()));
+
+		// q chỉ có khoảng trắng coi như không lọc
+		this.mockMvc.perform(getAs(path, this.member).param("q", "   "))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(5));
+
+		// Ký tự % và _ trong q được thoát và so như ký tự thường
+		this.mockMvc.perform(getAs(path, this.member).param("q", "100%"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(1))
+			.andExpect(jsonPath("$.items[0].id").value(t2.getId()));
+		this.mockMvc.perform(getAs(path, this.member).param("q", "task_1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(1))
+			.andExpect(jsonPath("$.items[0].id").value(t3.getId()));
+
+		// Lọc theo status (và ?status= rỗng coi như không lọc)
+		this.mockMvc.perform(getAs(path, this.member).param("status", "IN_PROGRESS"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(2))
+			.andExpect(jsonPath("$.items[0].id").value(t2.getId()))
+			.andExpect(jsonPath("$.items[1].id").value(t3.getId()));
+		this.mockMvc.perform(getAs(path, this.member).param("status", ""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(5));
+
+		// Lọc theo assigneeId: có kết quả và người không có nhiệm vụ trả danh sách rỗng
+		this.mockMvc.perform(getAs(path, this.member).param("assigneeId", this.leader.getId().toString()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(2))
+			.andExpect(jsonPath("$.items[0].id").value(t3.getId()))
+			.andExpect(jsonPath("$.items[1].id").value(t5.getId()));
+		this.mockMvc.perform(getAs(path, this.member).param("assigneeId", this.outsider.getId().toString()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items", hasSize(0)))
+			.andExpect(jsonPath("$.totalItems").value(0))
+			.andExpect(jsonPath("$.totalPages").value(0));
+
+		// Kết hợp đồng thời q + status + assigneeId
+		this.mockMvc
+			.perform(getAs(path, this.member)
+				.param("q", "đăng nhập")
+				.param("status", "IN_PROGRESS")
+				.param("assigneeId", this.member.getId().toString()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(1))
+			.andExpect(jsonPath("$.items[0].id").value(t2.getId()));
+
+		// Phân trang ổn định: 5 nhiệm vụ với size=2 -> 3 trang (2, 2, 1) và trang 3 rỗng
+		this.mockMvc.perform(getAs(path, this.member).param("page", "0").param("size", "2"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.page").value(0))
+			.andExpect(jsonPath("$.size").value(2))
+			.andExpect(jsonPath("$.totalItems").value(5))
+			.andExpect(jsonPath("$.totalPages").value(3))
+			.andExpect(jsonPath("$.items", hasSize(2)))
+			.andExpect(jsonPath("$.items[0].id").value(t1.getId()))
+			.andExpect(jsonPath("$.items[1].id").value(t2.getId()));
+
+		this.mockMvc.perform(getAs(path, this.member).param("page", "1").param("size", "2"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.page").value(1))
+			.andExpect(jsonPath("$.items", hasSize(2)))
+			.andExpect(jsonPath("$.items[0].id").value(t3.getId()))
+			.andExpect(jsonPath("$.items[1].id").value(t4.getId()));
+
+		this.mockMvc.perform(getAs(path, this.member).param("page", "2").param("size", "2"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items", hasSize(1)))
+			.andExpect(jsonPath("$.items[0].id").value(t5.getId()));
+
+		this.mockMvc.perform(getAs(path, this.member).param("page", "3").param("size", "2"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items", hasSize(0)))
+			.andExpect(jsonPath("$.totalItems").value(5))
+			.andExpect(jsonPath("$.totalPages").value(3));
+	}
+
+	@Test
+	void listTasksValidatesAuthenticationQueryParametersAndMembershipOrder() throws Exception {
+		String path = tasksPath(this.groupA.getId());
+
+		// 401 khi chưa đăng nhập
+		this.mockMvc.perform(get(path))
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 400 VALIDATION_ERROR khi page < 0 hoặc size ngoài [1, 100] (chạy trước kiểm tra thành viên nhóm)
+		this.mockMvc.perform(getAs(path, this.outsider).param("page", "-1"))
+			.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors", hasSize(1)))
+			.andExpect(jsonPath("$.errors[0].field").value("page"));
+
+		for (String badSize : new String[] { "0", "101" }) {
+			this.mockMvc.perform(getAs(path, this.outsider).param("size", badSize))
+				.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+				.andExpect(jsonPath("$.errors", hasSize(1)))
+				.andExpect(jsonPath("$.errors[0].field").value("size"));
+		}
+
+		// 400 BAD_REQUEST khi status sai hoặc page/size/assigneeId/groupId không phải số
+		for (String invalidStatus : new String[] { "INVALID", "todo" }) {
+			this.mockMvc.perform(getAs(path, this.outsider).param("status", invalidStatus))
+				.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+		this.mockMvc.perform(getAs(path, this.member).param("page", "abc"))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(getAs(path, this.member).param("size", "abc"))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(getAs(path, this.member).param("assigneeId", "abc"))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+		this.mockMvc.perform(getAs("/api/groups/x/tasks", this.member))
+			.andExpectAll(
+					problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), "/api/groups/x/tasks"))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 404 khi người ngoài nhóm, nhóm không tồn tại hoặc trưởng nhóm nhóm B gọi sang nhóm A
+		for (String blockedPath : new String[] { path, tasksPath(Long.MAX_VALUE) }) {
+			this.mockMvc.perform(getAs(blockedPath, this.outsider))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", blockedPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+		this.mockMvc.perform(getAs(path, this.otherGroupLeader))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
+	@Test
+	void getTaskDetailReturnsTenFieldsForLeaderAndMemberIncludingNullDescriptionAndFormerAssignee() throws Exception {
+		Instant createdAt = Instant.parse("2026-11-26T08:00:00Z");
+		Task withDescription = saveTask(this.groupA, "Thiết kế giao diện", "Bản vẽ theo chuẩn Slate.",
+				LocalDate.of(2026, 11, 30), TaskStatus.IN_PROGRESS, this.member, this.leader, createdAt);
+		Task withoutDescription = saveTask(this.groupA, "Nhiệm vụ không mô tả", null, LocalDate.of(2026, 12, 1),
+				TaskStatus.TODO, this.member, this.leader, createdAt);
+
+		String detailPath = taskPath(this.groupA.getId(), withDescription.getId());
+		for (User actor : new User[] { this.member, this.leader }) {
+			this.mockMvc.perform(getAs(detailPath, actor))
+				.andExpect(status().isOk())
+				.andExpect(content().contentType(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.id").value(withDescription.getId()))
+				.andExpect(jsonPath("$.groupId").value(this.groupA.getId()))
+				.andExpect(jsonPath("$.title").value("Thiết kế giao diện"))
+				.andExpect(jsonPath("$.description").value("Bản vẽ theo chuẩn Slate."))
+				.andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+				.andExpect(jsonPath("$.dueDate").value("2026-11-30"))
+				.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+				.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()))
+				.andExpect(jsonPath("$.creator.id").value(this.leader.getId()))
+				.andExpect(jsonPath("$.creator.fullName").value(this.leader.getFullName()))
+				.andExpect(jsonPath("$.createdAt").value(createdAt.toString()))
+				.andExpect(jsonPath("$.updatedAt").value(createdAt.toString()));
+		}
+
+		// description null vẫn được trả tường minh
+		this.mockMvc.perform(getAs(taskPath(this.groupA.getId(), withoutDescription.getId()), this.member))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.description").value(nullValue()));
+
+		// Người phụ trách cũ rời nhóm: trưởng nhóm vẫn xem được thông tin lịch sử, người rời nhóm nhận 404
+		this.groupMemberRepository.delete(this.memberMembershipInGroupA);
+		this.mockMvc.perform(getAs(detailPath, this.leader))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.assignee.id").value(this.member.getId()))
+			.andExpect(jsonPath("$.assignee.fullName").value(this.member.getFullName()));
+		this.mockMvc.perform(getAs(detailPath, this.member))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", detailPath))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
+	@Test
+	void getTaskDetailChecksAuthenticationPathIdsMembershipAndTaskExistence() throws Exception {
+		Task taskInGroupA = taskAssignedToMember();
+		Task taskInGroupB = saveTask(this.groupB, "Nhiệm vụ nhóm B", null, LocalDate.of(2026, 12, 2), TaskStatus.TODO,
+				this.otherGroupLeader, this.otherGroupLeader, Instant.parse("2026-11-26T08:00:00Z"));
+		String path = taskPath(this.groupA.getId(), taskInGroupA.getId());
+
+		// 401 khi chưa đăng nhập
+		this.mockMvc.perform(get(path))
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 400 BAD_REQUEST khi groupId hoặc taskId không phải số
+		for (String invalidPath : new String[] { "/api/groups/x/tasks/1", "/api/groups/1/tasks/x" }) {
+			this.mockMvc.perform(getAs(invalidPath, this.member))
+				.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage(), invalidPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+
+		// 404 khi người ngoài nhóm hoặc nhóm không tồn tại
+		for (String blockedPath : new String[] { path, taskPath(Long.MAX_VALUE, taskInGroupA.getId()) }) {
+			this.mockMvc.perform(getAs(blockedPath, this.outsider))
+				.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", blockedPath))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+		this.mockMvc.perform(getAs(path, this.otherGroupLeader))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		// 404 khi taskId không tồn tại hoặc thuộc nhóm khác
+		for (String missingPath : new String[] { taskPath(this.groupA.getId(), Long.MAX_VALUE),
+				taskPath(this.groupA.getId(), taskInGroupB.getId()) }) {
+			for (User actor : new User[] { this.member, this.leader }) {
+				this.mockMvc.perform(getAs(missingPath, actor))
+					.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhiệm vụ", missingPath))
+					.andExpect(jsonPath("$.errors").doesNotExist());
+			}
+		}
+	}
+
+	private MockHttpServletRequestBuilder getAs(String path, User actor) {
+		return get(path).header(AUTHORIZATION, bearer(actor));
 	}
 
 	// ---------------------------------------------------------------- PATCH /api/groups/{groupId}/tasks/{taskId}/status
