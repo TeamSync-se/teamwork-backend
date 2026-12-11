@@ -1,0 +1,27 @@
+package com.teamwork.backend.config.websocket;
+
+import java.util.regex.Pattern;
+
+/**
+ * Danh sách trắng các đích STOMP hợp lệ (hợp đồng issue #17).
+ * <p>
+ * Phải so khớp toàn phần bằng regex để chặn ký tự đại diện ({@code *}, {@code **}, {@code {id}}): simple broker của
+ * Spring coi đích chứa ký tự đại diện là mẫu, nên nếu cho đăng ký sẽ đẩy tin của mọi nhóm khớp mẫu cho người đó.
+ * <p>
+ * Issue #24 (phản hồi thread realtime) sẽ bổ sung kênh thread tại lớp này.
+ */
+public final class StompDestinations {
+
+	/** Kênh nhận tin nhắn mới của một nhóm; nhóm chỉ nhận id số dương tối đa 18 chữ số (vừa kiểu {@code Long}). */
+	public static final Pattern GROUP_MESSAGES = Pattern.compile("^/topic/groups/(\\d{1,18})/messages$");
+
+	/** Kênh thông báo cá nhân theo người dùng (dành cho #26); chỉ cho tên hàng đợi chữ thường, số và gạch ngang. */
+	public static final Pattern USER_QUEUE = Pattern.compile("^/user/queue/[a-z][a-z0-9-]*$");
+
+	/** Tiền tố mọi kênh thuộc một nhóm, dùng ở chiều outbound để kiểm tra lại tư cách thành viên trước khi đẩy tin. */
+	public static final Pattern GROUP_TOPIC_PREFIX = Pattern.compile("^/topic/groups/(\\d{1,18})/");
+
+	private StompDestinations() {
+	}
+
+}
