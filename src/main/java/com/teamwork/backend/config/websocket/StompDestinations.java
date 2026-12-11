@@ -24,4 +24,9 @@ public final class StompDestinations {
 	private StompDestinations() {
 	}
 
+	/** Trả về đích STOMP nhận tin nhắn mới của nhóm {@code groupId}. */
+	public static String groupMessages(long groupId) {
+		return "/topic/groups/" + groupId + "/messages";
+	}
+
 }
