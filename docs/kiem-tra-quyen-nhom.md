@@ -19,6 +19,7 @@ Làm đúng ba quy tắc trên thì thứ tự kiểm tra tự khớp với hợ
 | `requireMember(groupId, userId)` | Thao tác mọi thành viên đều làm được | `404` nếu nhóm không tồn tại hoặc người gọi không thuộc nhóm |
 | `requireRole(groupId, userId, GroupRole.LEADER)` | Thao tác chỉ dành cho Trưởng nhóm | `404` như trên (kiểm tra trước), rồi `403` nếu không phải Trưởng nhóm |
 | `filterMemberIds(groupId, userIds)` | Kiểm tra danh sách id frontend gửi lên (người được mời, người được giao việc) | Không ném lỗi; trả tập id là thành viên hiện tại |
+| `isMember(groupId, userId)` | Chỉ dùng cho kênh realtime (kiểm tra lại quyền trước khi đẩy tin) | Không ném lỗi; trả `boolean`, API REST vẫn dùng `requireMember` |
 
 `requireMember` và `requireRole` trả về `GroupMembership(groupId, userId, role)`, có hàm `isLeader()`.
 

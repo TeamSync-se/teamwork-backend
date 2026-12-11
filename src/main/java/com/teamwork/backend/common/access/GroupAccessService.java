@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class GroupAccessService {
 
-	static final String GROUP_NOT_FOUND_MESSAGE = "Không tìm thấy nhóm";
+	public static final String GROUP_NOT_FOUND_MESSAGE = "Không tìm thấy nhóm";
 
 	/** Thông điệp lỗi {@code 403} khi thiếu quyền Trưởng nhóm; dùng lại khi service tự phát hiện điều này. */
 	public static final String LEADER_REQUIRED_MESSAGE = "Chỉ Trưởng nhóm được thực hiện thao tác này";
@@ -45,6 +45,22 @@ public class GroupAccessService {
 		GroupRole role = this.groupMemberRepository.findRole(groupId, userId)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, GROUP_NOT_FOUND_MESSAGE));
 		return new GroupMembership(groupId, userId, role);
+	}
+
+	/**
+	 * Kiểm tra nhanh {@code userId} có đang là thành viên của nhóm {@code groupId} hay không, không ném lỗi.
+	 * <p>
+	 * Chỉ dùng cho kênh realtime (ví dụ kiểm tra lại quyền trước khi đẩy khung {@code MESSAGE}); các API REST vẫn
+	 * phải dùng {@link #requireMember} hoặc {@link #requireRole} để trả {@code 404}/{@code 403} thống nhất.
+	 *
+	 * @return {@code true} nếu cả hai id khác {@code null} và người dùng hiện là thành viên của nhóm; ngược lại
+	 * {@code false}
+	 */
+	public boolean isMember(Long groupId, Long userId) {
+		if (groupId == null || userId == null) {
+			return false;
+		}
+		return this.groupMemberRepository.findRole(groupId, userId).isPresent();
 	}
 
 	/**
