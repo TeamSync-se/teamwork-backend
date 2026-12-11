@@ -7,12 +7,12 @@ import static org.mockito.Mockito.doThrow;
 
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.teamwork.backend.TestcontainersConfiguration;
 import com.teamwork.backend.auth.JwtTokenService;
 import com.teamwork.backend.config.websocket.StompDestinations;
+import com.teamwork.backend.config.websocket.StompSubscribeTracker;
 import com.teamwork.backend.config.websocket.StompTestClient;
 import com.teamwork.backend.group.GroupMember;
 import com.teamwork.backend.group.GroupMemberRepository;
@@ -28,10 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -41,11 +39,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.stomp.StompSession;
-import org.springframework.stereotype.Component;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -53,7 +49,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Kiểm thử tích hợp luồng phát tin nhắn mới qua STOMP sau khi commit giao dịch (issue #17).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-@Import({ TestcontainersConfiguration.class, MessageRealtimeTests.SubscribeTrackerConfig.class })
+@Import({ TestcontainersConfiguration.class, StompSubscribeTracker.Config.class })
 class MessageRealtimeTests {
 
 	private static final String ALLOWED_ORIGIN = "http://localhost:3000";
@@ -91,7 +87,7 @@ class MessageRealtimeTests {
 	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
-	private SubscribeTracker subscribeTracker;
+	private StompSubscribeTracker subscribeTracker;
 
 	@MockitoSpyBean
 	private SimpMessagingTemplate messagingTemplate;
@@ -303,44 +299,12 @@ class MessageRealtimeTests {
 
 	private BlockingQueue<String> subscribeAndWait(StompSession session, String destination) throws Exception {
 		BlockingQueue<String> queue = this.stompClient.subscribe(session, destination);
-		assertThat(this.subscribeTracker.awaitNext()).isEqualTo(destination);
+		assertThat(this.subscribeTracker.awaitNext(StompTestClient.DEFAULT_TIMEOUT)).isEqualTo(destination);
 		return queue;
 	}
 
 	private String tokenOf(User user) {
 		return this.tokenService.issueAccessToken(user).getTokenValue();
-	}
-
-	@TestConfiguration
-	static class SubscribeTrackerConfig {
-
-		@Component
-		static class InnerSubscribeTracker extends SubscribeTracker {
-
-		}
-
-	}
-
-	static class SubscribeTracker {
-
-		private final BlockingQueue<String> destinations = new LinkedBlockingQueue<>();
-
-		@EventListener
-		public void onSubscribe(SessionSubscribeEvent event) {
-			String destination = (String) event.getMessage().getHeaders().get("simpDestination");
-			if (destination != null) {
-				this.destinations.add(destination);
-			}
-		}
-
-		String awaitNext() throws InterruptedException {
-			return this.destinations.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS);
-		}
-
-		void clear() {
-			this.destinations.clear();
-		}
-
 	}
 
 }

@@ -30,10 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.converter.StringMessageConverter;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -47,10 +45,8 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
-import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
-import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
@@ -59,7 +55,7 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
  * {@code clientOutboundChannel}.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-@Import({ TestcontainersConfiguration.class, StompSecurityTests.SubscribeTrackerConfig.class })
+@Import({ TestcontainersConfiguration.class, StompSubscribeTracker.Config.class })
 class StompSecurityTests {
 
 	private static final String ALLOWED_ORIGIN = "http://localhost:3000";
@@ -91,7 +87,7 @@ class StompSecurityTests {
 	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
-	private SubscribeTracker subscribeTracker;
+	private StompSubscribeTracker subscribeTracker;
 
 	private WorkGroup groupA;
 
@@ -344,7 +340,7 @@ class StompSecurityTests {
 
 	private BlockingQueue<String> subscribeAndWait(StompSession session, String destination) throws Exception {
 		BlockingQueue<String> queue = subscribe(session, destination);
-		String subscribed = this.subscribeTracker.awaitNext();
+		String subscribed = this.subscribeTracker.awaitNext(TIMEOUT);
 		assertThat(subscribed).isEqualTo(destination);
 		return queue;
 	}
@@ -403,38 +399,6 @@ class StompSecurityTests {
 			String code = (headers != null) ? headers.getFirst("message") : null;
 			String body = (payload != null) ? payload.toString() : "";
 			this.errors.add(new ErrorFrame(code, body));
-		}
-
-	}
-
-	@TestConfiguration
-	static class SubscribeTrackerConfig {
-
-		@Component
-		static class InnerSubscribeTracker extends SubscribeTracker {
-
-		}
-
-	}
-
-	static class SubscribeTracker {
-
-		private final BlockingQueue<String> destinations = new LinkedBlockingQueue<>();
-
-		@EventListener
-		public void onSubscribe(SessionSubscribeEvent event) {
-			String destination = (String) event.getMessage().getHeaders().get("simpDestination");
-			if (destination != null) {
-				this.destinations.add(destination);
-			}
-		}
-
-		String awaitNext() throws InterruptedException {
-			return this.destinations.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-		}
-
-		void clear() {
-			this.destinations.clear();
 		}
 
 	}
