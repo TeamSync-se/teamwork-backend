@@ -18,4 +18,27 @@ public interface MeetingVoteRepository extends JpaRepository<MeetingVote, Long> 
 	@Query("DELETE FROM MeetingVote v WHERE v.userId = :userId AND v.slotId IN :slotIds")
 	void deleteByUserIdAndSlotIdIn(@Param("userId") Long userId, @Param("slotIds") Collection<Long> slotIds);
 
+	@Query("""
+			SELECT s.meetingId AS meetingId,
+				COUNT(DISTINCT v.userId) AS totalVoted,
+				SUM(CASE WHEN v.userId = :currentUserId THEN 1L ELSE 0L END) AS currentUserVoteCount
+			FROM MeetingVote v
+			JOIN MeetingTimeSlot s ON s.id = v.slotId
+			JOIN GroupMember gm ON gm.group.id = :groupId AND gm.user.id = v.userId
+			WHERE s.meetingId IN :meetingIds
+			GROUP BY s.meetingId
+			""")
+	List<VoteStats> summarizeActiveVotes(@Param("groupId") Long groupId,
+			@Param("meetingIds") Collection<Long> meetingIds, @Param("currentUserId") Long currentUserId);
+
+	interface VoteStats {
+
+		Long getMeetingId();
+
+		long getTotalVoted();
+
+		long getCurrentUserVoteCount();
+
+	}
+
 }

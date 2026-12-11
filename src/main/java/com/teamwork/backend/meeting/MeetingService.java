@@ -21,9 +21,11 @@ import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.access.GroupMembership;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.common.page.PageResponse;
 import com.teamwork.backend.meeting.dto.ConfirmMeetingRequest;
 import com.teamwork.backend.meeting.dto.CreateMeetingRequest;
 import com.teamwork.backend.meeting.dto.MeetingDetailResponse;
+import com.teamwork.backend.meeting.dto.MeetingSummaryResponse;
 import com.teamwork.backend.meeting.dto.MeetingUserSummaryResponse;
 import com.teamwork.backend.meeting.dto.MeetingVoteParticipantResponse;
 import com.teamwork.backend.meeting.dto.MeetingVoteTimeSlotResponse;
@@ -42,6 +44,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MeetingService {
+
+	private static final String DEFAULT_STATUS_FILTER = "DEFAULT";
 
 	private static final Comparator<MeetingTimeSlot> SLOT_ORDER = Comparator
 		.comparing(MeetingTimeSlot::getStartTime)
@@ -125,6 +129,95 @@ public class MeetingService {
 		}
 
 		return buildDetailResponse(meeting, currentUserId, participantIds, orderedSlots, usersById);
+	}
+
+	/**
+	 * Xem danh sách cuộc họp của nhóm có phân trang, hỗ trợ lọc theo trạng thái/thời điểm và sắp xếp 2 nhóm ổn
+	 * định (UC15, FR-22, #31).
+	 */
+	@Transactional(readOnly = true)
+	public PageResponse<MeetingSummaryResponse> listMeetings(Long groupId, Long currentUserId,
+			MeetingStatusFilter statusFilter, int page, int size) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+
+		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.MICROS);
+		String filter = (statusFilter == null) ? DEFAULT_STATUS_FILTER : statusFilter.name();
+		long totalItems = this.meetingRepository.countByGroupAndFilter(groupId, filter, now);
+		int totalPages = (totalItems == 0) ? 0 : Math.toIntExact(Math.ceilDiv(totalItems, size));
+		long offset = (long) page * size;
+		if (totalItems == 0 || offset >= totalItems) {
+			return new PageResponse<>(List.of(), page, size, totalItems, totalPages);
+		}
+
+		List<Long> pageIds = this.meetingRepository.findPageIdsByGroupAndFilter(groupId, filter, now, size, offset);
+		if (pageIds.isEmpty()) {
+			return new PageResponse<>(List.of(), page, size, totalItems, totalPages);
+		}
+
+		Map<Long, MeetingRepository.MeetingListRow> rowsById = this.meetingRepository.findListRowsByIdIn(pageIds)
+			.stream()
+			.collect(Collectors.toMap(MeetingRepository.MeetingListRow::getId, Function.identity()));
+		Map<Long, MeetingParticipantRepository.ParticipantStats> participantStatsByMeetingId = this.meetingParticipantRepository
+			.summarizeActiveParticipants(groupId, pageIds, currentUserId)
+			.stream()
+			.collect(Collectors.toMap(MeetingParticipantRepository.ParticipantStats::getMeetingId,
+					Function.identity()));
+		Map<Long, MeetingVoteRepository.VoteStats> voteStatsByMeetingId = this.meetingVoteRepository
+			.summarizeActiveVotes(groupId, pageIds, currentUserId)
+			.stream()
+			.collect(Collectors.toMap(MeetingVoteRepository.VoteStats::getMeetingId, Function.identity()));
+		Map<Long, Long> slotCountsByMeetingId = this.meetingTimeSlotRepository.countByMeetingIdIn(pageIds)
+			.stream()
+			.collect(Collectors.toMap(MeetingTimeSlotRepository.SlotCount::getMeetingId,
+					MeetingTimeSlotRepository.SlotCount::getSlotCount));
+
+		List<MeetingSummaryResponse> items = new ArrayList<>(pageIds.size());
+		for (Long id : pageIds) {
+			MeetingRepository.MeetingListRow row = rowsById.get(id);
+			if (row == null) {
+				throw new IllegalStateException("Không tìm thấy thông tin cuộc họp " + id);
+			}
+			MeetingParticipantRepository.ParticipantStats participantStats = participantStatsByMeetingId.get(id);
+			int totalInvited = (participantStats != null) ? Math.toIntExact(participantStats.getTotalInvited()) : 0;
+			boolean isInvited = (participantStats != null) && (participantStats.getCurrentUserCount() > 0);
+			MeetingVoteRepository.VoteStats voteStats = voteStatsByMeetingId.get(id);
+			int totalVoted = (voteStats != null) ? Math.toIntExact(voteStats.getTotalVoted()) : 0;
+			boolean hasMyVote = (voteStats != null) && (voteStats.getCurrentUserVoteCount() > 0);
+			int slotCount = Math.toIntExact(slotCountsByMeetingId.getOrDefault(id, 0L));
+			MeetingUserSummaryResponse creator = new MeetingUserSummaryResponse(row.getCreatorId(),
+					row.getCreatorFullName());
+			items.add(new MeetingSummaryResponse(row.getId(), row.getGroupId(), row.getTitle(), row.getDescription(),
+					row.getStatus(), row.getExternalLink(), row.getConfirmedStartTime(), row.getConfirmedEndTime(),
+					creator, totalInvited, totalVoted, hasMyVote, slotCount, isInvited, row.getCreatedAt()));
+		}
+		return new PageResponse<>(items, page, size, totalItems, totalPages);
+	}
+
+	/**
+	 * Xem chi tiết một cuộc họp của nhóm (UC15, FR-22, #31). Danh sách người tham gia chỉ gồm thành viên hiện còn
+	 * thuộc nhóm, riêng {@code creator} luôn được trả về kể cả khi người tạo đã rời nhóm.
+	 */
+	@Transactional(readOnly = true)
+	public MeetingDetailResponse getMeetingDetail(Long groupId, Long meetingId, Long currentUserId) {
+		this.groupAccessService.requireMember(groupId, currentUserId);
+
+		Meeting meeting = this.meetingRepository.findByIdAndGroupId(meetingId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy cuộc họp"));
+
+		List<MeetingTimeSlot> orderedSlots = this.meetingTimeSlotRepository
+			.findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(meetingId);
+		Set<Long> rawParticipantIds = this.meetingParticipantRepository.findByMeetingId(meetingId)
+			.stream()
+			.map(MeetingParticipant::getUserId)
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		Set<Long> activeParticipantIds = rawParticipantIds.isEmpty() ? Set.of()
+				: this.groupAccessService.filterMemberIds(groupId, rawParticipantIds);
+
+		Set<Long> userIdsToLoad = new LinkedHashSet<>(activeParticipantIds);
+		userIdsToLoad.add(meeting.getCreatorId());
+		Map<Long, User> usersById = loadUsersById(userIdsToLoad);
+
+		return buildDetailResponse(meeting, currentUserId, activeParticipantIds, orderedSlots, usersById);
 	}
 
 	/**
