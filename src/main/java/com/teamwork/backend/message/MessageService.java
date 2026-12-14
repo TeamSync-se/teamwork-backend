@@ -10,6 +10,7 @@ import com.teamwork.backend.message.dto.MessageResponse;
 import com.teamwork.backend.message.dto.SendMessageRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -26,19 +27,28 @@ public class MessageService {
 	private final GroupAccessService access;
 	private final MessageRepository messages;
 	private final UserRepository users;
+	private final ApplicationEventPublisher events;
 
-	MessageService(GroupAccessService access, MessageRepository messages, UserRepository users) {
+	MessageService(GroupAccessService access, MessageRepository messages, UserRepository users,
+			ApplicationEventPublisher events) {
 		this.access = access;
 		this.messages = messages;
 		this.users = users;
+		this.events = events;
 	}
 
-	/** Chỉ lưu tin nhắn và trả DTO trong một transaction; issue #17 sẽ gắn publish event AFTER_COMMIT sau. */
+	/**
+	 * Lưu tin nhắn mới rồi phát {@link MessageSentEvent}; việc đẩy khung STOMP do {@link MessageBroadcastListener}
+	 * thực hiện sau khi giao dịch commit.
+	 */
 	@Transactional
 	public MessageResponse send(Long groupId, Long userId, SendMessageRequest request) {
 		this.access.requireMember(groupId, userId);
 		User sender = this.users.getReferenceById(userId);
-		return this.messages.saveAndFlush(new Message(groupId, sender, request.content())).toResponse();
+		MessageResponse response = this.messages.saveAndFlush(new Message(groupId, sender, request.content()))
+			.toResponse();
+		this.events.publishEvent(new MessageSentEvent(response));
+		return response;
 	}
 
 	@Transactional(readOnly = true)

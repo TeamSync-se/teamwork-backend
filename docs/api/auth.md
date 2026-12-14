@@ -240,7 +240,7 @@ Phần này là gợi ý cho frontend, không ràng buộc backend. Backend ch�
 3. **Gắn token khi gọi API:** `lib/api-client.ts` đọc cookie và thêm header `Authorization`. Server Component cũng đọc được cookie này để gọi backend.
 4. **Nhận `401` với mã `UNAUTHORIZED`** ở bất kỳ API nào: xóa cookie, chuyển về `/login`.
 5. **Đăng xuất:** xóa cookie. Backend không có API đăng xuất.
-6. **WebSocket (nhắn tin realtime, issue #17):** gửi token trong header `Authorization` của khung `CONNECT` khi kết nối STOMP. Chi tiết sẽ ghi trong hợp đồng của phân hệ nhắn tin.
+6. **WebSocket (nhắn tin realtime, issue #17):** gửi token trong header `Authorization` của khung `CONNECT` khi kết nối STOMP. Chi tiết xem [realtime.md](realtime.md).
 
 Middleware chỉ kiểm tra cookie có tồn tại và còn hạn, không kiểm tra được token thật hay giả, vì khóa ký chỉ backend có. Việc chặn trang ở frontend là để trải nghiệm tốt hơn; việc bảo vệ dữ liệu là của backend, vì mọi API đều kiểm tra token.
 

@@ -165,6 +165,18 @@ class GroupAccessServiceTests {
 		assertNotFound(() -> this.groupAccessService.requireMember(this.groupA, memberId));
 	}
 
+	// ---------------------------------------------------------------- isMember
+
+	@Test
+	void isMemberReturnsTrueForMemberAndFalseForOutsiderOrMissingGroup() {
+		assertThat(this.groupAccessService.isMember(this.groupA, this.leaderA.getId())).isTrue();
+		assertThat(this.groupAccessService.isMember(this.groupA, this.memberA.getId())).isTrue();
+		assertThat(this.groupAccessService.isMember(this.groupA, this.outsider.getId())).isFalse();
+		assertThat(this.groupAccessService.isMember(this.groupB + 1000, this.leaderA.getId())).isFalse();
+		assertThat(this.groupAccessService.isMember(null, this.leaderA.getId())).isFalse();
+		assertThat(this.groupAccessService.isMember(this.groupA, null)).isFalse();
+	}
+
 	// ---------------------------------------------------------------- filterMemberIds
 
 	@Test

@@ -20,6 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
  * Cấu hình Spring Security chung (mục 3 của {@code docs/api/conventions.md}): mọi API, trừ
  * {@code /api/auth/**} và {@code /api/health}, phải gửi header {@code Authorization: Bearer <token>}. Token do
  * {@code POST /api/auth/login} phát hành; khóa ký nằm ở {@link JwtConfig}.
+ * <p>
+ * Đường dẫn bắt tay WebSocket {@code /ws} cũng được mở ở tầng HTTP để trình duyệt kết nối được mà không cần header
+ * {@code Authorization} khi nâng cấp giao thức; token JWT sẽ được kiểm tra ở khung STOMP {@code CONNECT}.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -29,7 +32,8 @@ public class SecurityConfig {
 	 * thì nhận 405 thay vì 401 (quy ước API mục 4).
 	 */
 	private static final RequestMatcher PUBLIC_ENDPOINTS = new OrRequestMatcher(
-			PathPatternRequestMatcher.pathPattern("/api/auth/**"), PathPatternRequestMatcher.pathPattern("/api/health"));
+			PathPatternRequestMatcher.pathPattern("/api/auth/**"), PathPatternRequestMatcher.pathPattern("/api/health"),
+			PathPatternRequestMatcher.pathPattern("/ws"));
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper) throws Exception {

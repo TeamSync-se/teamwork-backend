@@ -9,7 +9,7 @@ Mọi API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên t
 
 ## Cấu trúc một tin nhắn
 
-Đây là định nghĩa duy nhất của một tin nhắn; các issue #17 (realtime WebSocket) và #25 (tóm tắt AI) dùng lại cấu trúc này:
+Đây là định nghĩa duy nhất của một tin nhắn; các issue #17 (realtime WebSocket, xem [realtime.md](realtime.md)) và #25 (tóm tắt AI) dùng lại cấu trúc này:
 
 ```json
 {
