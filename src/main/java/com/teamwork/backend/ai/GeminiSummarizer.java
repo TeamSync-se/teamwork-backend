@@ -1,5 +1,6 @@
 package com.teamwork.backend.ai;
 
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -83,7 +84,11 @@ class GeminiSummarizer implements AiSummarizer {
 			throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, UNAVAILABLE_MESSAGE, ex);
 		}
 		catch (RestClientException ex) {
-			// Gemini trả mã lỗi HTTP (kể cả 429 khi hết hạn mức) hoặc body không đọc được.
+			if (causedByIo(ex)) {
+				// Gemini đã gửi header nhưng body bị ngắt: quá thời gian chờ hoặc kết nối bị đóng khi đang đọc body.
+				throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, UNAVAILABLE_MESSAGE, ex);
+			}
+			// Gemini trả mã lỗi HTTP (kể cả 429 khi hết hạn mức) hoặc body không phải JSON dùng được.
 			throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_ERROR, ERROR_MESSAGE, ex);
 		}
 		String summary = textOf(response);
@@ -91,6 +96,19 @@ class GeminiSummarizer implements AiSummarizer {
 			throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_ERROR, ERROR_MESSAGE);
 		}
 		return summary.strip();
+	}
+
+	/**
+	 * Lỗi khi đọc body có nguyên nhân là {@link IOException} khi luồng đọc bị đóng vì hết {@code AI_TIMEOUT} hoặc vì mất
+	 * kết nối. Body không phải JSON thì Jackson 3 ném lỗi không kế thừa {@link IOException}, nên không bị tính vào đây.
+	 */
+	private static boolean causedByIo(Throwable ex) {
+		for (Throwable cause = ex.getCause(); cause != null; cause = cause.getCause()) {
+			if (cause instanceof IOException) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Mỗi tin một dòng dạng {@code [HH:mm dd/MM/yyyy] Họ tên: nội dung}, giữ nguyên thứ tự cũ đến mới. */

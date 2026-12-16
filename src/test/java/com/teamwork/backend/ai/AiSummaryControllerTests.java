@@ -420,10 +420,34 @@ class AiSummaryControllerTests {
 		assertThat(output).doesNotContain(API_KEY);
 	}
 
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 10 })
+	void aiTimeoutWhileReadingBodyReturns503(int sentBytes, CapturedOutput output) throws Exception {
+		insertEnoughMessages();
+		// Gemini đã trả header 200 (kèm sentBytes byte đầu của JSON) rồi chậm phần còn lại quá AI_TIMEOUT
+		GEMINI.stallBody(sentBytes);
+
+		expectAiFailure(503, GeminiSummarizer.UNAVAILABLE_MESSAGE);
+
+		assertThat(GEMINI.requests()).hasSize(1);
+		assertThat(output).doesNotContain(API_KEY);
+	}
+
 	@Test
 	void droppedConnectionReturns503(CapturedOutput output) throws Exception {
 		insertEnoughMessages();
 		GEMINI.dropConnection();
+
+		expectAiFailure(503, GeminiSummarizer.UNAVAILABLE_MESSAGE);
+
+		assertThat(GEMINI.requests()).hasSize(1);
+		assertThat(output).doesNotContain(API_KEY);
+	}
+
+	@Test
+	void connectionDroppedWhileReadingBodyReturns503(CapturedOutput output) throws Exception {
+		insertEnoughMessages();
+		GEMINI.dropMidBody(10);
 
 		expectAiFailure(503, GeminiSummarizer.UNAVAILABLE_MESSAGE);
 
@@ -499,12 +523,16 @@ class AiSummaryControllerTests {
 
 	/**
 	 * Máy chủ Gemini giả chạy trên loopback. Mỗi request được ghi lại; cách trả lời đặt bằng {@link #respond},
-	 * {@link #delay} hoặc {@link #dropConnection}, và trở về mặc định (200 với một bản tóm tắt) sau {@link #reset}.
+	 * {@link #delay}, {@link #stallBody}, {@link #dropConnection} hoặc {@link #dropMidBody}, và trở về mặc định (200 với
+	 * một bản tóm tắt) sau {@link #reset}.
 	 */
 	private static final class FakeGemini {
 
 		private static final String DEFAULT_BODY = """
 				{"candidates":[{"content":{"role":"model","parts":[{"text":"Bản tóm tắt giả"}]}}]}""";
+
+		/** Lâu hơn {@code app.ai.timeout} của test (1 giây). */
+		private static final Duration STALL = Duration.ofSeconds(2);
 
 		private final HttpServer server;
 
@@ -521,6 +549,12 @@ class AiSummaryControllerTests {
 		private volatile Duration delay;
 
 		private volatile boolean drop;
+
+		/** Số byte đầu của body được gửi trước khi ngắt; -1 là gửi đủ. */
+		private volatile int cutAfter;
+
+		/** Sau khi ngắt body: true thì chờ quá thời gian chờ của backend, false thì đóng kết nối ngay. */
+		private volatile boolean stallAfterCut;
 
 		private FakeGemini(HttpServer server, ExecutorService executor) {
 			this.server = server;
@@ -559,6 +593,8 @@ class AiSummaryControllerTests {
 			this.body = DEFAULT_BODY;
 			this.delay = Duration.ZERO;
 			this.drop = false;
+			this.cutAfter = -1;
+			this.stallAfterCut = false;
 		}
 
 		void respond(int status, String contentType, String body) {
@@ -573,6 +609,18 @@ class AiSummaryControllerTests {
 
 		void dropConnection() {
 			this.drop = true;
+		}
+
+		/** Gửi header và {@code sentBytes} byte đầu của body, rồi không gửi tiếp cho tới khi backend hết thời gian chờ. */
+		void stallBody(int sentBytes) {
+			this.cutAfter = sentBytes;
+			this.stallAfterCut = true;
+		}
+
+		/** Gửi header và {@code sentBytes} byte đầu của body, rồi đóng kết nối. */
+		void dropMidBody(int sentBytes) {
+			this.cutAfter = sentBytes;
+			this.stallAfterCut = false;
 		}
 
 		List<RecordedRequest> requests() {
@@ -593,14 +641,30 @@ class AiSummaryControllerTests {
 					Thread.sleep(this.delay);
 				}
 				byte[] response = this.body.getBytes(StandardCharsets.UTF_8);
+				int cut = this.cutAfter;
+				boolean stall = this.stallAfterCut;
 				exchange.getResponseHeaders().set("Content-Type", this.contentType + "; charset=UTF-8");
 				exchange.sendResponseHeaders(this.status, response.length);
-				try (OutputStream out = exchange.getResponseBody()) {
-					out.write(response);
+				OutputStream out = exchange.getResponseBody();
+				if (cut < 0) {
+					try (out) {
+						out.write(response);
+					}
+					return;
 				}
+				// Header (và phần body đã ghi) tới backend ngay, phần còn lại không bao giờ được gửi.
+				out.write(response, 0, cut);
+				out.flush();
+				if (stall) {
+					Thread.sleep(STALL);
+				}
+				// Đóng exchange khi body chưa đủ Content-Length thì kết nối bị đóng giữa chừng.
 			}
 			catch (InterruptedException ex) {
 				Thread.currentThread().interrupt();
+			}
+			catch (IOException ex) {
+				// Lỗi ghi do test cố ý ngắt body hoặc backend đã bỏ kết nối: phía cần kiểm tra là backend.
 			}
 		}
 
