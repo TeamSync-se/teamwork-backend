@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.time.Duration;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -40,8 +42,8 @@ class ExternalServicePropertiesTests {
 	private static final Set<String> KEYS_WITH_PUBLIC_DEV_DEFAULT = Set.of("spring.datasource.password");
 
 	private static final String[] TEST_SERVICE_VARIABLES = { "R2_ACCOUNT_ID=test-account", "R2_ACCESS_KEY_ID=test-access",
-			"R2_SECRET_ACCESS_KEY=test-secret", "R2_BUCKET=test-bucket", "AI_API_KEY=", "AI_MODEL=", "MAIL_HOST=", "MAIL_PORT=",
-			"MAIL_USERNAME=", "MAIL_PASSWORD=" };
+			"R2_SECRET_ACCESS_KEY=test-secret", "R2_BUCKET=test-bucket", "AI_API_KEY=test-ai-key", "AI_MODEL=test-model",
+			"MAIL_HOST=", "MAIL_PORT=", "MAIL_USERNAME=", "MAIL_PASSWORD=" };
 
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 		.withUserConfiguration(ExternalServicesConfig.class)
@@ -75,13 +77,14 @@ class ExternalServicePropertiesTests {
 		this.contextRunner
 			.withPropertyValues("R2_ACCOUNT_ID=tai-khoan", "R2_ACCESS_KEY_ID=ma-khoa", "R2_SECRET_ACCESS_KEY=khoa-bi-mat",
 					"R2_BUCKET=teamwork-dev", "AI_API_KEY=khoa-ai", "AI_MODEL=model-tom-tat",
-					"MAIL_HOST=smtp.example.com", "MAIL_PORT=587", "MAIL_USERNAME=nhom@example.com",
+					"AI_BASE_URL=http://localhost:8089", "AI_TIMEOUT=5s", "MAIL_HOST=smtp.example.com", "MAIL_PORT=587", "MAIL_USERNAME=nhom@example.com",
 					"MAIL_PASSWORD=mat-khau-smtp")
 			.run((context) -> {
 				assertThat(context.getBean(StorageProperties.class))
 					.isEqualTo(new StorageProperties("tai-khoan", "ma-khoa", "khoa-bi-mat", "teamwork-dev"));
 				assertThat(context.getBean(AiProperties.class))
-					.isEqualTo(new AiProperties("khoa-ai", "model-tom-tat"));
+					.isEqualTo(new AiProperties("khoa-ai", "model-tom-tat", URI.create("http://localhost:8089"),
+							Duration.ofSeconds(5)));
 				assertThat(context.getBean(MailProperties.class))
 					.isEqualTo(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp"));
 			});
@@ -94,8 +97,45 @@ class ExternalServicePropertiesTests {
 			assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining(variable));
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "AI_API_KEY", "AI_MODEL", "AI_BASE_URL", "AI_TIMEOUT" })
+	void missingAiVariableStopsStartup(String variable) {
+		this.contextRunner.withPropertyValues(variable + "=").run(context ->
+			assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining(variable));
+	}
+
 	@Test
-	void mailAndAiVariablesAreOptional() {
+	void aiBaseUrlAndTimeoutHaveDefaults() {
+		this.contextRunner.run((context) -> {
+			assertThat(context).hasNotFailed();
+			AiProperties ai = context.getBean(AiProperties.class);
+			assertThat(ai.baseUrl()).isEqualTo(URI.create("https://generativelanguage.googleapis.com"));
+			assertThat(ai.timeout()).isEqualTo(Duration.ofSeconds(30));
+		});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "khong-phai-url", "/v1beta", "ftp://example.com", "https:///v1beta" })
+	void invalidAiBaseUrlStopsStartup(String value) {
+		this.contextRunner.withPropertyValues("AI_BASE_URL=" + value)
+			.run((context) -> assertThat(context).hasFailed()
+				.getFailure()
+				.rootCause()
+				.hasMessageContaining(AiProperties.INVALID_BASE_URL));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "0s", "-5s" })
+	void nonPositiveAiTimeoutStopsStartup(String value) {
+		this.contextRunner.withPropertyValues("AI_TIMEOUT=" + value)
+			.run((context) -> assertThat(context).hasFailed()
+				.getFailure()
+				.rootCause()
+				.hasMessageContaining(AiProperties.INVALID_TIMEOUT));
+	}
+
+	@Test
+	void mailVariablesAreOptional() {
 		this.contextRunner.run((context) -> {
 			assertThat(context).hasNotFailed();
 			assertThat(context.getBean(MailProperties.class).port()).isNull();
@@ -116,8 +156,9 @@ class ExternalServicePropertiesTests {
 		assertThat(new StorageProperties("tai-khoan", "ma-khoa-r2", "khoa-bi-mat-r2", "teamwork-dev").toString())
 			.contains("tai-khoan", "teamwork-dev")
 			.doesNotContain("ma-khoa-r2", "khoa-bi-mat-r2");
-		assertThat(new AiProperties("khoa-ai-bi-mat", "model-tom-tat").toString()).contains("model-tom-tat")
-			.doesNotContain("khoa-ai-bi-mat");
+		assertThat(new AiProperties("khoa-ai-bi-mat", "model-tom-tat",
+				URI.create("https://generativelanguage.googleapis.com"), Duration.ofSeconds(30))
+			.toString()).contains("model-tom-tat").doesNotContain("khoa-ai-bi-mat");
 		assertThat(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp").toString())
 			.contains("smtp.example.com", "nhom@example.com")
 			.doesNotContain("mat-khau-smtp");

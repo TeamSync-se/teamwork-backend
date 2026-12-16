@@ -86,6 +86,12 @@ class DockerConfigurationTests {
 		assertThat(environment).containsEntry("DB_URL", "jdbc:postgresql://postgres:5432/teamwork");
 		assertThat(environment).containsKeys("DB_USERNAME", "DB_PASSWORD");
 		assertThat(environment).containsEntry("JWT_SECRET", "${JWT_SECRET:-}");
+		// Compose chỉ dùng .env để thay biến, không tự đưa biến vào container: biến AI nào cũng phải khai báo ở đây.
+		// AI_BASE_URL, AI_TIMEOUT cần giá trị mặc định vì chuỗi rỗng làm Spring bỏ qua mặc định và backend dừng.
+		assertThat(environment).containsEntry("AI_API_KEY", "${AI_API_KEY:-}")
+			.containsEntry("AI_MODEL", "${AI_MODEL:-}")
+			.containsEntry("AI_BASE_URL", "${AI_BASE_URL:-https://generativelanguage.googleapis.com}")
+			.containsEntry("AI_TIMEOUT", "${AI_TIMEOUT:-30s}");
 	}
 
 	@Test
