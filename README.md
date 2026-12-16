@@ -33,7 +33,8 @@ Lưu ý khi viết `.env`:
 | `CORS_ALLOWED_ORIGINS` | Không, mặc định `http://localhost:3000` | Origin frontend được gọi API |
 | `JWT_SECRET` | **Có**, ít nhất 32 byte | Khóa ký token đăng nhập (JWT) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | **Có**, cho phép đọc/ghi đối tượng trên bucket của môi trường | Cloudflare R2 |
-| `AI_API_KEY`, `AI_MODEL` | Chưa, cho tới khi làm tính năng AI tóm tắt | Dịch vụ AI |
+| `AI_API_KEY`, `AI_MODEL` | **Có** | Dịch vụ AI tóm tắt (Google AI Studio) |
+| `AI_BASE_URL`, `AI_TIMEOUT` | Không, mặc định `https://generativelanguage.googleapis.com` và `30s` | Địa chỉ Gemini API và thời gian chờ tối đa mỗi lần gọi AI |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
 
 Biến bắt buộc mà thiếu, hoặc biến có giá trị sai, thì backend dừng ngay khi khởi động và ghi tên biến vào log; thông báo lỗi không chứa giá trị của khóa.
