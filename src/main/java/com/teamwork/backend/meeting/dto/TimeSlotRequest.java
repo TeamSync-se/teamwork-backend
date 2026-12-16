@@ -2,6 +2,7 @@ package com.teamwork.backend.meeting.dto;
 
 import java.time.OffsetDateTime;
 
+import com.teamwork.backend.common.json.IsoOffsetDateTimeDeserializer;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
