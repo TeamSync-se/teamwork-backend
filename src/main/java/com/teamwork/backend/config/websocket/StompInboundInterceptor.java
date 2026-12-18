@@ -104,8 +104,8 @@ public class StompInboundInterceptor implements ChannelInterceptor {
 		if (destination == null) {
 			throw notFound(null);
 		}
-		Matcher groupMatcher = StompDestinations.GROUP_MESSAGES.matcher(destination);
-		if (groupMatcher.matches()) {
+		Matcher groupMatcher = matchGroupDestination(destination);
+		if (groupMatcher != null) {
 			Long groupId = parsePositiveLong(groupMatcher.group(1));
 			Long userId = parsePositiveLong(user.getName());
 			if (groupId == null || userId == null) {
@@ -123,6 +123,15 @@ public class StompInboundInterceptor implements ChannelInterceptor {
 			return;
 		}
 		throw notFound(null);
+	}
+
+	private static Matcher matchGroupDestination(String destination) {
+		Matcher messagesMatcher = StompDestinations.GROUP_MESSAGES.matcher(destination);
+		if (messagesMatcher.matches()) {
+			return messagesMatcher;
+		}
+		Matcher threadMessagesMatcher = StompDestinations.GROUP_THREAD_MESSAGES.matcher(destination);
+		return threadMessagesMatcher.matches() ? threadMessagesMatcher : null;
 	}
 
 	private static Long parsePositiveLong(String value) {

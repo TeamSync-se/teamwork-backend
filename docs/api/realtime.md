@@ -4,7 +4,7 @@
 
 ## 1. Tổng quan
 
-- **Chỉ để nhận:** STOMP chỉ dùng để đẩy dữ liệu mới từ backend xuống trình duyệt. Mọi thao tác gửi tin nhắn (`POST /api/groups/{groupId}/messages`) và tải lịch sử (`GET /api/groups/{groupId}/messages`) vẫn đi qua REST như [messages.md](messages.md).
+- **Chỉ để nhận:** STOMP chỉ dùng để đẩy dữ liệu mới từ backend xuống trình duyệt. Mọi thao tác gửi tin nhắn (`POST /api/groups/{groupId}/messages`) và tải lịch sử (`GET /api/groups/{groupId}/messages`) đi qua REST như [messages.md](messages.md); tương tự, gửi phản hồi thread (`POST /api/groups/{groupId}/thread-messages`) và tải lịch sử thread (`GET /api/groups/{groupId}/thread-messages`) đi qua REST như [threads.md](threads.md).
 - **Lưu trước, phát sau:** Tin nhắn chỉ được đẩy qua STOMP sau khi giao dịch lưu vào CSDL đã commit thành công. Nếu việc đẩy qua broker gặp lỗi, `POST` vẫn trả `201 Created` và người dùng thấy tin khi tải lại lịch sử qua REST.
 - **Giao thức:** WebSocket thuần theo chuẩn STOMP, **không dùng SockJS**. Phía frontend dùng thư viện `@stomp/stompjs`.
 
@@ -28,15 +28,15 @@ Client chỉ được `SUBSCRIBE` vào các đích khớp đúng hợp đồng d
 | Đích (`destination`) | Ai được đăng ký | Nội dung khung `MESSAGE` |
 | --- | --- | --- |
 | `/topic/groups/{groupId}/messages` | Thành viên hiện tại của nhóm `{groupId}` (`groupId` là số nguyên dương) | Một tin nhắn đúng cấu trúc mục "Cấu trúc một tin nhắn" của [messages.md](messages.md), không bọc thêm. |
+| `/topic/groups/{groupId}/thread-messages` | Thành viên hiện tại của nhóm `{groupId}` (`groupId` là số nguyên dương) | Một phản hồi thread đúng cấu trúc mục "Cấu trúc một phản hồi" của [threads.md](threads.md), không bọc thêm. |
 | `/user/queue/notifications` | Chính người dùng đã đăng nhập | Thông báo cá nhân, định nghĩa chi tiết ở issue #26. |
 
-- Issue #24 (phản hồi thread realtime) sẽ bổ sung kênh thread dưới `/topic/groups/{groupId}/...` trên cùng hạ tầng này.
 - Mọi đích ngoài danh sách trên (ví dụ `/topic/groups`, `/topic/**`, `/queue/**` trực tiếp) đều bị từ chối.
 
 ## 4. Người gửi và chống trùng lặp
 
-- Khi thành viên gửi tin nhắn qua `POST /api/groups/{groupId}/messages`, nếu người đó đang `SUBSCRIBE` kênh `/topic/groups/{groupId}/messages` thì **vẫn nhận lại** tin của chính mình qua STOMP.
-- Frontend loại bỏ trùng lặp theo `id` giữa tin nhận từ response `POST`, tin nhận từ STOMP, và lịch sử tải từ `GET`.
+- Khi thành viên gửi tin nhắn qua `POST /api/groups/{groupId}/messages` (hoặc phản hồi thread qua `POST /api/groups/{groupId}/thread-messages`), nếu người đó đang `SUBSCRIBE` kênh tương ứng (`/topic/groups/{groupId}/messages` hoặc `/topic/groups/{groupId}/thread-messages`) thì **vẫn nhận lại** dữ liệu của chính mình qua STOMP.
+- Frontend loại bỏ trùng lặp theo `id` giữa dữ liệu nhận từ response `POST`, khung nhận từ STOMP, và lịch sử tải từ `GET`. Với kênh `/topic/groups/{groupId}/thread-messages`, mọi thread trong cùng nhóm dùng chung một kênh nên frontend phải lọc theo cả `targetType` và `targetId` để đưa vào đúng luồng đang mở.
 
 ## 5. Khi thành viên bị loại khỏi nhóm
 
@@ -64,7 +64,7 @@ Khi khung STOMP từ client bị từ chối, server trả về khung `ERROR` v�
 2. **Gặp `UNAUTHORIZED`:** Xóa token và chuyển người dùng về trang Đăng nhập (tương tự `401` ở REST).
 3. **Gặp `NOT_FOUND` ở `SUBSCRIBE`:** Kết nối sẽ bị đóng; khi tự kết nối lại, **không** đăng ký lại kênh vừa bị từ chối (ví dụ người dùng vừa bị loại khỏi nhóm) để tránh vòng lặp lỗi.
 4. **Chỉ đăng ký kênh cần thiết:** Chỉ `SUBSCRIBE` kênh của nhóm đang mở (và `/user/queue/notifications` khi cần); hủy đăng ký khi rời màn hình nhóm.
-5. **Đồng bộ sau khi nối lại:** Sau khi kết nối lại thành công, gọi lại `GET /api/groups/{groupId}/messages?page=0&size=20` để lấy các tin có thể đã phát trong lúc mất kết nối, rồi ghép và bỏ trùng theo `id`.
+5. **Đồng bộ sau khi nối lại:** Sau khi kết nối lại thành công, gọi lại `GET /api/groups/{groupId}/messages?page=0&size=20` để lấy các tin có thể đã phát trong lúc mất kết nối; nếu đang mở một thread, gọi thêm `GET /api/groups/{groupId}/thread-messages?targetType=<RESOURCE|TASK>&targetId=<id>&page=0&size=20` để lấy các phản hồi mới nhất, rồi ghép và bỏ trùng theo `id`.
 
 ## 8. Giới hạn hiện tại
 
