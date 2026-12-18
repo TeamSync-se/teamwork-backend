@@ -23,6 +23,8 @@ class StartupFailureLogTests {
 
 	private static final String MAIL_PASSWORD = "mat-khau-smtp-khong-duoc-xuat-hien-trong-log";
 
+	private static final String AI_API_KEY = "khoa-ai-khong-duoc-xuat-hien-trong-log";
+
 	@Test
 	void failedStartupDoesNotWriteSecretsToLog(CapturedOutput output) {
 		assertThatException().isThrownBy(() -> start("--MAIL_PORT=70000", "--MAIL_PASSWORD=" + MAIL_PASSWORD));
@@ -32,12 +34,22 @@ class StartupFailureLogTests {
 			.doesNotContain(MAIL_PASSWORD);
 	}
 
+	@Test
+	void invalidAiConfigurationDoesNotWriteApiKeyToLog(CapturedOutput output) {
+		assertThatException().isThrownBy(() -> start("--AI_TIMEOUT=0s"));
+
+		assertThat(output).contains("APPLICATION FAILED TO START")
+			.contains(AiProperties.INVALID_TIMEOUT)
+			.doesNotContain(AI_API_KEY);
+	}
+
 	private static void start(String... args) {
 		SpringApplication application = new SpringApplication(ExternalServicesConfig.class);
 		application.setWebApplicationType(WebApplicationType.NONE);
 		String[] allArgs = Stream
 			.concat(Stream.of("--spring.config.location=classpath:/application.properties", "--R2_ACCOUNT_ID=test-account",
-					"--R2_ACCESS_KEY_ID=test-access", "--R2_SECRET_ACCESS_KEY=test-secret", "--R2_BUCKET=test-bucket"), Stream.of(args))
+					"--R2_ACCESS_KEY_ID=test-access", "--R2_SECRET_ACCESS_KEY=test-secret", "--R2_BUCKET=test-bucket",
+					"--AI_API_KEY=" + AI_API_KEY, "--AI_MODEL=test-model"), Stream.of(args))
 			.toArray(String[]::new);
 		application.run(allArgs).close();
 	}
