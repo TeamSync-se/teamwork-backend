@@ -173,10 +173,6 @@ class DashboardServiceTests {
 		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT))
 			.willReturn(7L);
 
-		List<Long> topIds = List.of(30L, 12L, 25L, 11L, 20L);
-		given(this.dashboardQueryRepository.findTopUpcomingMeetingIds(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT, 5))
-			.willReturn(topIds);
-
 		UpcomingMeetingRow row11 = new UpcomingMeetingRow(11L, GROUP_ID, "Nhóm CNPM", "Họp 11",
 				MeetingStatus.CONFIRMED, Instant.parse("2026-12-02T07:00:00Z"),
 				Instant.parse("2026-12-02T08:00:00Z"), "https://meet.google.com/11");
@@ -190,10 +186,9 @@ class DashboardServiceTests {
 		UpcomingMeetingRow row30 = new UpcomingMeetingRow(30L, GROUP_ID, "Nhóm CNPM", "Họp 30",
 				MeetingStatus.VOTING, null, null, "https://meet.google.com/30");
 
-		// Cố tình trả về sai thứ tự để kiểm chứng DashboardService khôi phục đúng thứ tự theo topIds
-		given(this.dashboardQueryRepository.findUpcomingMeetingRowsByIds(topIds))
-			.willReturn(List.of(row11, row20, row30, row25, row12));
-		given(this.dashboardQueryRepository.findVotedMeetingIds(USER_ID, topIds))
+		given(this.dashboardQueryRepository.findTopUpcomingMeetings(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT, 5))
+			.willReturn(List.of(row30, row12, row25, row11, row20));
+		given(this.dashboardQueryRepository.findVotedMeetingIds(USER_ID, List.of(30L, 12L, 25L, 11L, 20L)))
 			.willReturn(Set.of(12L, 20L));
 
 		DashboardResponse response = service.getDashboard(USER_ID, GROUP_ID, 0, 20);
@@ -205,6 +200,25 @@ class DashboardServiceTests {
 		assertThat(response.upcomingMeetings().items())
 			.extracting(DashboardMeetingResponse::hasMyVote)
 			.containsExactly(false, true, false, false, true);
+	}
+
+	@Test
+	void returnsEmptyMeetingsGracefullyWhenRowsDisappearBetweenCountAndFetch() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
+
+		given(this.dashboardQueryRepository.countAssignedOpenTasks(USER_ID, null)).willReturn(0L);
+		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT))
+			.willReturn(2L);
+		given(this.dashboardQueryRepository.findTopUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT, 5))
+			.willReturn(List.of());
+
+		DashboardResponse response = service.getDashboard(USER_ID, null, 0, 20);
+
+		assertThat(response.upcomingMeetings().items()).isEmpty();
+		assertThat(response.upcomingMeetings().totalItems()).isZero();
+		verifyNoMoreInteractions(this.dashboardQueryRepository);
 	}
 
 }

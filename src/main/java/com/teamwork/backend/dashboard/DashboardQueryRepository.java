@@ -1,7 +1,9 @@
 package com.teamwork.backend.dashboard;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -65,109 +67,53 @@ class DashboardQueryRepository {
 	 * tạo hoặc được mời, thuộc các nhóm người đó hiện còn tham gia; lọc theo {@code groupId} nếu khác {@code null}.
 	 */
 	long countUpcomingMeetings(Long userId, Long groupId, Instant now) {
-		StringBuilder jpql = new StringBuilder("""
-				SELECT COUNT(m.id)
-				FROM Meeting m
-				JOIN GroupMember gm ON gm.group.id = m.groupId AND gm.user.id = :userId
-				LEFT JOIN MeetingTimeSlot cs ON cs.id = m.confirmedSlotId
-				WHERE (m.creatorId = :userId
-					OR EXISTS (SELECT 1 FROM MeetingParticipant mp WHERE mp.meetingId = m.id AND mp.userId = :userId))
-				  AND (m.status = :votingStatus
-					OR (m.status = :confirmedStatus AND cs.endTime > :now))
-				""");
-		if (groupId != null) {
-			jpql.append("  AND m.groupId = :groupId\n");
-		}
-
-		TypedQuery<Long> query = this.entityManager.createQuery(jpql.toString(), Long.class)
-			.setParameter("userId", userId)
-			.setParameter("votingStatus", MeetingStatus.VOTING)
-			.setParameter("confirmedStatus", MeetingStatus.CONFIRMED)
-			.setParameter("now", now);
-		if (groupId != null) {
-			query.setParameter("groupId", groupId);
-		}
-		return query.getSingleResult();
+		Query query = this.entityManager.createNativeQuery("SELECT COUNT(m.id)\n" + buildUpcomingMeetingsFromWhere(groupId));
+		bindUpcomingMeetingParameters(query, userId, groupId, now);
+		return ((Number) query.getSingleResult()).longValue();
 	}
 
 	/**
-	 * Lấy tối đa {@code limit} ID cuộc họp sắp tới theo đúng thứ tự Nhóm 1 ở #31: thời điểm bắt đầu tăng dần
-	 * ({@code confirmedStartTime} nếu đã chốt, khung giờ sớm nhất nếu đang {@code VOTING}), sau đó {@code createdAt}
-	 * tăng dần, {@code id} tăng dần.
+	 * Lấy tối đa {@code limit} cuộc họp sắp tới kèm thông tin hiển thị theo đúng thứ tự Nhóm 1 ở #31: thời điểm
+	 * bắt đầu tăng dần ({@code confirmedStartTime} nếu đã chốt, khung giờ sớm nhất nếu đang {@code VOTING}), sau đó
+	 * {@code createdAt} tăng dần, {@code id} tăng dần.
 	 */
-	List<Long> findTopUpcomingMeetingIds(Long userId, Long groupId, Instant now, int limit) {
-		StringBuilder sql = new StringBuilder("""
-				SELECT m.id
-				FROM meetings m
-				JOIN group_members gm ON gm.group_id = m.group_id AND gm.user_id = :userId
-				LEFT JOIN meeting_time_slots cs ON cs.id = m.confirmed_slot_id
-				WHERE (m.creator_id = :userId
-					OR EXISTS (SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = m.id AND mp.user_id = :userId))
-				  AND (m.status = 'VOTING'
-					OR (m.status = 'CONFIRMED' AND cs.end_time > :now))
-				""");
-		if (groupId != null) {
-			sql.append("  AND m.group_id = :groupId\n");
-		}
-		sql.append("""
+	List<UpcomingMeetingRow> findTopUpcomingMeetings(Long userId, Long groupId, Instant now, int limit) {
+		String sql = """
+				SELECT m.id,
+					m.group_id,
+					g.name,
+					m.title,
+					m.status,
+					cs.start_time,
+					cs.end_time,
+					m.external_link
+				""" + buildUpcomingMeetingsFromWhere(groupId) + """
 				ORDER BY
 					COALESCE(cs.start_time, (SELECT MIN(s.start_time) FROM meeting_time_slots s WHERE s.meeting_id = m.id)) ASC NULLS LAST,
 					m.created_at ASC,
 					m.id ASC
 				LIMIT :limit
-				""");
+				""";
 
-		Query query = this.entityManager.createNativeQuery(sql.toString())
-			.setParameter("userId", userId)
-			.setParameter("now", now)
-			.setParameter("limit", limit);
-		if (groupId != null) {
-			query.setParameter("groupId", groupId);
-		}
+		Query query = this.entityManager.createNativeQuery(sql);
+		bindUpcomingMeetingParameters(query, userId, groupId, now);
+		query.setParameter("limit", limit);
 
 		List<?> rows = query.getResultList();
-		List<Long> ids = new ArrayList<>(rows.size());
-		for (Object row : rows) {
-			ids.add(((Number) row).longValue());
+		List<UpcomingMeetingRow> result = new ArrayList<>(rows.size());
+		for (Object rawRow : rows) {
+			Object[] row = (Object[]) rawRow;
+			result.add(new UpcomingMeetingRow(
+					((Number) row[0]).longValue(),
+					((Number) row[1]).longValue(),
+					(String) row[2],
+					(String) row[3],
+					MeetingStatus.valueOf((String) row[4]),
+					toInstant(row[5]),
+					toInstant(row[6]),
+					(String) row[7]));
 		}
-		return ids;
-	}
-
-	/**
-	 * Nạp chi tiết hiển thị trên Dashboard cho danh sách {@code meetingIds}.
-	 */
-	List<UpcomingMeetingRow> findUpcomingMeetingRowsByIds(Collection<Long> meetingIds) {
-		if (meetingIds == null || meetingIds.isEmpty()) {
-			return List.of();
-		}
-		List<Tuple> tuples = this.entityManager.createQuery("""
-				SELECT m.id AS id,
-					m.groupId AS groupId,
-					g.name AS groupName,
-					m.title AS title,
-					m.status AS status,
-					cs.startTime AS confirmedStartTime,
-					cs.endTime AS confirmedEndTime,
-					m.externalLink AS externalLink
-				FROM Meeting m
-				JOIN WorkGroup g ON g.id = m.groupId
-				LEFT JOIN MeetingTimeSlot cs ON cs.id = m.confirmedSlotId
-				WHERE m.id IN :meetingIds
-				""", Tuple.class)
-			.setParameter("meetingIds", meetingIds)
-			.getResultList();
-
-		return tuples.stream()
-			.map((tuple) -> new UpcomingMeetingRow(
-					tuple.get("id", Long.class),
-					tuple.get("groupId", Long.class),
-					tuple.get("groupName", String.class),
-					tuple.get("title", String.class),
-					tuple.get("status", MeetingStatus.class),
-					tuple.get("confirmedStartTime", Instant.class),
-					tuple.get("confirmedEndTime", Instant.class),
-					tuple.get("externalLink", String.class)))
-			.toList();
+		return result;
 	}
 
 	/**
@@ -188,6 +134,40 @@ class DashboardQueryRepository {
 			.setParameter("meetingIds", meetingIds)
 			.getResultList();
 		return Set.copyOf(votedIds);
+	}
+
+	private static String buildUpcomingMeetingsFromWhere(Long groupId) {
+		StringBuilder sql = new StringBuilder("""
+				FROM meetings m
+				JOIN work_groups g ON g.id = m.group_id
+				JOIN group_members gm ON gm.group_id = m.group_id AND gm.user_id = :userId
+				LEFT JOIN meeting_time_slots cs ON cs.id = m.confirmed_slot_id
+				WHERE (m.creator_id = :userId
+					OR EXISTS (SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = m.id AND mp.user_id = :userId))
+				  AND (m.status = 'VOTING'
+					OR (m.status = 'CONFIRMED' AND cs.end_time > :now))
+				""");
+		if (groupId != null) {
+			sql.append("  AND m.group_id = :groupId\n");
+		}
+		return sql.toString();
+	}
+
+	private static void bindUpcomingMeetingParameters(Query query, Long userId, Long groupId, Instant now) {
+		query.setParameter("userId", userId).setParameter("now", now);
+		if (groupId != null) {
+			query.setParameter("groupId", groupId);
+		}
+	}
+
+	private static Instant toInstant(Object value) {
+		return switch (value) {
+			case null -> null;
+			case Instant instant -> instant;
+			case OffsetDateTime offsetDateTime -> offsetDateTime.toInstant();
+			case Timestamp timestamp -> timestamp.toInstant();
+			default -> throw new IllegalStateException("Kiểu thời gian không hỗ trợ: " + value.getClass().getName());
+		};
 	}
 
 	private long countOpenTasks(Long userId, Long groupId, LocalDate dueSoonCutoff) {

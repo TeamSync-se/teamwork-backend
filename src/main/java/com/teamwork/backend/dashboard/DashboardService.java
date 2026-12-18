@@ -4,12 +4,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.page.PageResponse;
@@ -107,24 +103,17 @@ public class DashboardService {
 		if (totalMeetings == 0) {
 			return new DashboardSectionResponse<>(List.of(), 0);
 		}
-		List<Long> topIds = this.dashboardQueryRepository.findTopUpcomingMeetingIds(currentUserId, groupId, now,
-				TOP_SECTION_LIMIT);
-		if (topIds.isEmpty()) {
-			return new DashboardSectionResponse<>(List.of(), totalMeetings);
+		List<UpcomingMeetingRow> meetingRows = this.dashboardQueryRepository.findTopUpcomingMeetings(currentUserId,
+				groupId, now, TOP_SECTION_LIMIT);
+		if (meetingRows.isEmpty()) {
+			return new DashboardSectionResponse<>(List.of(), 0);
 		}
 
-		Map<Long, UpcomingMeetingRow> rowsById = this.dashboardQueryRepository.findUpcomingMeetingRowsByIds(topIds)
-			.stream()
-			.collect(Collectors.toMap(UpcomingMeetingRow::id, Function.identity()));
-		Set<Long> votedMeetingIds = this.dashboardQueryRepository.findVotedMeetingIds(currentUserId, topIds);
+		List<Long> meetingIds = meetingRows.stream().map(UpcomingMeetingRow::id).toList();
+		Set<Long> votedMeetingIds = this.dashboardQueryRepository.findVotedMeetingIds(currentUserId, meetingIds);
 
-		List<DashboardMeetingResponse> items = new ArrayList<>(topIds.size());
-		for (Long id : topIds) {
-			UpcomingMeetingRow row = rowsById.get(id);
-			if (row == null) {
-				throw new IllegalStateException("Không tìm thấy thông tin cuộc họp " + id);
-			}
-			items.add(new DashboardMeetingResponse(
+		List<DashboardMeetingResponse> items = meetingRows.stream()
+			.map((row) -> new DashboardMeetingResponse(
 					row.id(),
 					row.groupId(),
 					row.groupName(),
@@ -133,8 +122,8 @@ public class DashboardService {
 					row.confirmedStartTime(),
 					row.confirmedEndTime(),
 					row.externalLink(),
-					votedMeetingIds.contains(id)));
-		}
+					votedMeetingIds.contains(row.id())))
+			.toList();
 		return new DashboardSectionResponse<>(items, totalMeetings);
 	}
 

@@ -762,9 +762,9 @@ class DashboardControllerTests {
 					.queryParam("groupId", this.groupA.getId().toString()))
 					.andExpect(status().isOk()));
 
-		assertThat(smallAggregateStatements).isLessThanOrEqualTo(8L);
+		assertThat(smallAggregateStatements).isLessThanOrEqualTo(7L);
 		assertThat(largeAggregateStatements).isEqualTo(smallAggregateStatements);
-		assertThat(smallFilteredStatements).isLessThanOrEqualTo(9L);
+		assertThat(smallFilteredStatements).isLessThanOrEqualTo(8L);
 		assertThat(largeFilteredStatements).isEqualTo(smallFilteredStatements);
 	}
 
