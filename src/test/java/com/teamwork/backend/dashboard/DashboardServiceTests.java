@@ -2,9 +2,14 @@ package com.teamwork.backend.dashboard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -22,9 +27,7 @@ import com.teamwork.backend.dashboard.DashboardQueryRepository.UpcomingMeetingRo
 import com.teamwork.backend.dashboard.dto.DashboardMeetingResponse;
 import com.teamwork.backend.dashboard.dto.DashboardResponse;
 import com.teamwork.backend.dashboard.dto.DashboardTaskResponse;
-import com.teamwork.backend.group.GroupMemberRepository;
 import com.teamwork.backend.group.GroupRole;
-import com.teamwork.backend.group.dto.GroupResponse;
 import com.teamwork.backend.meeting.MeetingStatus;
 import com.teamwork.backend.task.TaskStatus;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,8 @@ class DashboardServiceTests {
 	/** 00:30 giờ Việt Nam ngày 2026-11-30, tương ứng 17:30 UTC ngày 2026-11-29 (lệch ngày so với UTC). */
 	private static final Instant VN_AFTER_MIDNIGHT_INSTANT = Instant.parse("2026-11-29T17:30:00Z");
 
+	private static final LocalDate EXPECTED_DUE_SOON_CUTOFF = LocalDate.of(2026, 12, 3);
+
 	private static final long USER_ID = 1L;
 
 	private static final long GROUP_ID = 10L;
@@ -51,21 +56,18 @@ class DashboardServiceTests {
 	private GroupAccessService groupAccessService;
 
 	@Mock
-	private GroupMemberRepository groupMemberRepository;
-
-	@Mock
 	private DashboardQueryRepository dashboardQueryRepository;
 
 	@Test
 	void rejectsNonMemberBeforeQueryingDataWhenFilteringByGroup() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
-		DashboardService service = new DashboardService(this.groupAccessService, this.groupMemberRepository,
-				this.dashboardQueryRepository, fixedClock);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
 
 		given(this.groupAccessService.requireMember(GROUP_ID, USER_ID))
 			.willThrow(new BusinessException(CommonErrorCode.NOT_FOUND, "Không tìm thấy nhóm"));
 
-		assertThatThrownBy(() -> service.getDashboard(USER_ID, GROUP_ID))
+		assertThatThrownBy(() -> service.getDashboard(USER_ID, GROUP_ID, 0, 20))
 			.isInstanceOf(BusinessException.class)
 			.satisfies((ex) -> {
 				BusinessException businessEx = (BusinessException) ex;
@@ -74,183 +76,135 @@ class DashboardServiceTests {
 			});
 
 		verify(this.groupAccessService).requireMember(GROUP_ID, USER_ID);
-		verifyNoInteractions(this.groupMemberRepository, this.dashboardQueryRepository);
+		verifyNoInteractions(this.dashboardQueryRepository);
 	}
 
 	@Test
-	void returnsEmptyListsWithoutQueryingTasksOrMeetingsWhenUserHasNoGroups() {
+	void shortCircuitsWhenTaskAndMeetingCountsAreZero() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
-		DashboardService service = new DashboardService(this.groupAccessService, this.groupMemberRepository,
-				this.dashboardQueryRepository, fixedClock);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
 
-		given(this.groupMemberRepository.findGroupsOfUser(USER_ID)).willReturn(List.of());
+		given(this.dashboardQueryRepository.countAssignedOpenTasks(USER_ID, null)).willReturn(0L);
+		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT))
+			.willReturn(0L);
 
-		DashboardResponse response = service.getDashboard(USER_ID, null);
+		DashboardResponse response = service.getDashboard(USER_ID, null, 0, 20);
 
-		assertThat(response.selectedGroupId()).isNull();
-		assertThat(response.groups()).isEmpty();
-		assertThat(response.assignedTasks()).isEmpty();
-		assertThat(response.upcomingDeadlines()).isEmpty();
-		assertThat(response.upcomingMeetings()).isEmpty();
+		assertThat(response.tasks().items()).isEmpty();
+		assertThat(response.tasks().page()).isEqualTo(0);
+		assertThat(response.tasks().size()).isEqualTo(20);
+		assertThat(response.tasks().totalItems()).isZero();
+		assertThat(response.tasks().totalPages()).isZero();
+		assertThat(response.upcomingDeadlines().items()).isEmpty();
+		assertThat(response.upcomingDeadlines().totalItems()).isZero();
+		assertThat(response.upcomingMeetings().items()).isEmpty();
+		assertThat(response.upcomingMeetings().totalItems()).isZero();
 
-		verifyNoInteractions(this.groupAccessService, this.dashboardQueryRepository);
+		verifyNoInteractions(this.groupAccessService);
+		verifyNoMoreInteractions(this.dashboardQueryRepository);
 	}
 
 	@Test
-	void computesOverdueAndUpcomingDeadlinesUsingVietnamClockBoundary() {
+	void computesPaginationAndVietnamClockCutoffAndLimitsUpcomingDeadlinesToFive() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
-		DashboardService service = new DashboardService(this.groupAccessService, this.groupMemberRepository,
-				this.dashboardQueryRepository, fixedClock);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
 
-		GroupResponse group = new GroupResponse(GROUP_ID, "Nhóm CNPM", null, GroupRole.MEMBER, 3,
-				Instant.parse("2026-11-20T08:00:00Z"));
-		given(this.groupMemberRepository.findGroupsOfUser(USER_ID)).willReturn(List.of(group));
+		AssignedTaskRow task1 = new AssignedTaskRow(1L, "Quá hạn VN", GROUP_ID, "Nhóm CNPM", TaskStatus.IN_PROGRESS,
+				LocalDate.of(2026, 11, 29));
+		AssignedTaskRow task2 = new AssignedTaskRow(2L, "Hạn hôm nay VN", GROUP_ID, "Nhóm CNPM", TaskStatus.TODO,
+				LocalDate.of(2026, 11, 30));
 
-		AssignedTaskRow overdueTask = new AssignedTaskRow(1L, GROUP_ID, "Nhóm CNPM", "Quá hạn VN", null,
-				LocalDate.of(2026, 11, 29), TaskStatus.IN_PROGRESS);
-		AssignedTaskRow dueTodayTask = new AssignedTaskRow(2L, GROUP_ID, "Nhóm CNPM", "Hạn hôm nay VN", "Mô tả",
-				LocalDate.of(2026, 11, 30), TaskStatus.TODO);
-		AssignedTaskRow duePlus3Task = new AssignedTaskRow(3L, GROUP_ID, "Nhóm CNPM", "Hạn +3 ngày", null,
-				LocalDate.of(2026, 12, 3), TaskStatus.TODO);
-		AssignedTaskRow duePlus4Task = new AssignedTaskRow(4L, GROUP_ID, "Nhóm CNPM", "Hạn +4 ngày", null,
-				LocalDate.of(2026, 12, 4), TaskStatus.TODO);
+		given(this.dashboardQueryRepository.countAssignedOpenTasks(USER_ID, null)).willReturn(5L);
+		given(this.dashboardQueryRepository.findAssignedOpenTasksPage(USER_ID, null, 0L, 2))
+			.willReturn(List.of(task1, task2));
+		given(this.dashboardQueryRepository.countUpcomingDeadlines(USER_ID, null, EXPECTED_DUE_SOON_CUTOFF))
+			.willReturn(7L);
+		given(this.dashboardQueryRepository.findTopUpcomingDeadlines(USER_ID, null, EXPECTED_DUE_SOON_CUTOFF, 5))
+			.willReturn(List.of(task1, task2));
+		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT))
+			.willReturn(0L);
 
-		given(this.dashboardQueryRepository.findAssignedOpenTasks(USER_ID, null))
-			.willReturn(List.of(overdueTask, dueTodayTask, duePlus3Task, duePlus4Task));
-		given(this.dashboardQueryRepository.findUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT))
-			.willReturn(List.of());
+		DashboardResponse response = service.getDashboard(USER_ID, null, 0, 2);
 
-		DashboardResponse response = service.getDashboard(USER_ID, null);
-
-		assertThat(response.assignedTasks()).extracting(DashboardTaskResponse::id).containsExactly(1L, 2L, 3L, 4L);
-		assertThat(response.assignedTasks())
-			.extracting(DashboardTaskResponse::isOverdue)
-			.containsExactly(true, false, false, false);
-		assertThat(response.upcomingDeadlines()).extracting(DashboardTaskResponse::id).containsExactly(1L, 2L, 3L);
-		assertThat(response.upcomingDeadlines())
-			.extracting(DashboardTaskResponse::isOverdue)
-			.containsExactly(true, false, false);
+		assertThat(response.tasks().page()).isEqualTo(0);
+		assertThat(response.tasks().size()).isEqualTo(2);
+		assertThat(response.tasks().totalItems()).isEqualTo(5L);
+		assertThat(response.tasks().totalPages()).isEqualTo(3);
+		assertThat(response.tasks().items()).extracting(DashboardTaskResponse::id).containsExactly(1L, 2L);
+		assertThat(response.upcomingDeadlines().totalItems()).isEqualTo(7L);
+		assertThat(response.upcomingDeadlines().items()).extracting(DashboardTaskResponse::id).containsExactly(1L, 2L);
+		verify(this.dashboardQueryRepository).findTopUpcomingDeadlines(USER_ID, null, EXPECTED_DUE_SOON_CUTOFF, 5);
 	}
 
 	@Test
-	void ordersConfirmedMeetingsBeforeVotingMeetingsDeterministically() {
+	void skipsTaskPageQueryWhenOffsetExceedsTotalItemsEvenForMaxIntegerPage() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
-		DashboardService service = new DashboardService(this.groupAccessService, this.groupMemberRepository,
-				this.dashboardQueryRepository, fixedClock);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
+
+		given(this.dashboardQueryRepository.countAssignedOpenTasks(USER_ID, null)).willReturn(5L);
+		given(this.dashboardQueryRepository.countUpcomingDeadlines(USER_ID, null, EXPECTED_DUE_SOON_CUTOFF))
+			.willReturn(0L);
+		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, null, VN_AFTER_MIDNIGHT_INSTANT))
+			.willReturn(0L);
+
+		DashboardResponse response = service.getDashboard(USER_ID, null, Integer.MAX_VALUE, 100);
+
+		assertThat(response.tasks().items()).isEmpty();
+		assertThat(response.tasks().page()).isEqualTo(Integer.MAX_VALUE);
+		assertThat(response.tasks().size()).isEqualTo(100);
+		assertThat(response.tasks().totalItems()).isEqualTo(5L);
+		assertThat(response.tasks().totalPages()).isEqualTo(1);
+		verify(this.dashboardQueryRepository, never())
+			.findAssignedOpenTasksPage(anyLong(), isNull(), anyLong(), anyInt());
+	}
+
+	@Test
+	void preservesTopMeetingOrderFromRepositoryAndMapsHasMyVote() {
+		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
+		DashboardService service = new DashboardService(this.groupAccessService, this.dashboardQueryRepository,
+				fixedClock);
 
 		given(this.groupAccessService.requireMember(GROUP_ID, USER_ID))
 			.willReturn(new GroupMembership(GROUP_ID, USER_ID, GroupRole.LEADER));
-		GroupResponse group = new GroupResponse(GROUP_ID, "Nhóm CNPM", null, GroupRole.LEADER, 3,
-				Instant.parse("2026-11-20T08:00:00Z"));
-		given(this.groupMemberRepository.findGroupsOfUser(USER_ID)).willReturn(List.of(group));
-		given(this.dashboardQueryRepository.findAssignedOpenTasks(USER_ID, GROUP_ID)).willReturn(List.of());
+		given(this.dashboardQueryRepository.countAssignedOpenTasks(USER_ID, GROUP_ID)).willReturn(0L);
+		given(this.dashboardQueryRepository.countUpcomingMeetings(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT))
+			.willReturn(7L);
 
-		UpcomingMeetingRow votingLater = new UpcomingMeetingRow(
-				30L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Bình chọn sau",
-				MeetingStatus.VOTING,
-				null,
-				null,
-				null,
-				Instant.parse("2026-12-03T02:00:00Z"),
-				Instant.parse("2026-11-29T08:00:00Z"));
-		UpcomingMeetingRow confirmedLater = new UpcomingMeetingRow(
-				12L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Đã chốt sau",
-				MeetingStatus.CONFIRMED,
-				Instant.parse("2026-12-02T07:00:00Z"),
-				Instant.parse("2026-12-02T08:00:00Z"),
-				"https://meet.google.com/later",
-				Instant.parse("2026-12-01T01:00:00Z"),
-				Instant.parse("2026-11-29T01:00:00Z"));
-		UpcomingMeetingRow confirmedTieHigherId = new UpcomingMeetingRow(
-				15L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Đã chốt cùng giờ id lớn",
-				MeetingStatus.CONFIRMED,
-				Instant.parse("2026-12-01T07:00:00Z"),
-				Instant.parse("2026-12-01T08:00:00Z"),
-				null,
-				Instant.parse("2026-11-30T01:00:00Z"),
-				Instant.parse("2026-11-28T01:00:00Z"));
-		UpcomingMeetingRow confirmedTieLowerId = new UpcomingMeetingRow(
-				11L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Đã chốt cùng giờ id nhỏ",
-				MeetingStatus.CONFIRMED,
-				Instant.parse("2026-12-01T07:00:00Z"),
-				Instant.parse("2026-12-01T08:00:00Z"),
-				"https://meet.google.com/first",
-				Instant.parse("2026-12-01T02:00:00Z"),
-				Instant.parse("2026-11-29T02:00:00Z"));
-		UpcomingMeetingRow votingEarlier = new UpcomingMeetingRow(
-				25L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Bình chọn sớm",
-				MeetingStatus.VOTING,
-				null,
-				null,
-				null,
-				Instant.parse("2026-12-01T09:00:00Z"),
-				Instant.parse("2026-11-29T10:00:00Z"));
-		UpcomingMeetingRow votingSameSlotEarlierCreated = new UpcomingMeetingRow(
-				28L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Bình chọn cùng slot nhưng tạo trước",
-				MeetingStatus.VOTING,
-				null,
-				null,
-				null,
-				Instant.parse("2026-12-01T09:00:00Z"),
-				Instant.parse("2026-11-29T07:00:00Z"));
-		UpcomingMeetingRow votingSameSlotSameCreatedLowerId = new UpcomingMeetingRow(
-				22L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Bình chọn cùng slot cùng giờ tạo id nhỏ",
-				MeetingStatus.VOTING,
-				null,
-				null,
-				null,
-				Instant.parse("2026-12-01T09:00:00Z"),
-				Instant.parse("2026-11-29T10:00:00Z"));
-		UpcomingMeetingRow votingNoSlot = new UpcomingMeetingRow(
-				20L,
-				GROUP_ID,
-				"Nhóm CNPM",
-				"Bình chọn chưa có slot",
-				MeetingStatus.VOTING,
-				null,
-				null,
-				null,
-				null,
-				Instant.parse("2026-11-29T05:00:00Z"));
+		List<Long> topIds = List.of(30L, 12L, 25L, 11L, 20L);
+		given(this.dashboardQueryRepository.findTopUpcomingMeetingIds(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT, 5))
+			.willReturn(topIds);
 
-		given(this.dashboardQueryRepository.findUpcomingMeetings(USER_ID, GROUP_ID, VN_AFTER_MIDNIGHT_INSTANT))
-			.willReturn(List.of(votingLater, confirmedLater, confirmedTieHigherId, votingNoSlot,
-					votingSameSlotSameCreatedLowerId, confirmedTieLowerId, votingEarlier,
-					votingSameSlotEarlierCreated));
-		given(this.dashboardQueryRepository.findVotedMeetingIds(
-				USER_ID, List.of(11L, 15L, 12L, 28L, 22L, 25L, 30L, 20L)))
-			.willReturn(Set.of(11L, 25L));
+		UpcomingMeetingRow row11 = new UpcomingMeetingRow(11L, GROUP_ID, "Nhóm CNPM", "Họp 11",
+				MeetingStatus.CONFIRMED, Instant.parse("2026-12-02T07:00:00Z"),
+				Instant.parse("2026-12-02T08:00:00Z"), "https://meet.google.com/11");
+		UpcomingMeetingRow row12 = new UpcomingMeetingRow(12L, GROUP_ID, "Nhóm CNPM", "Họp 12",
+				MeetingStatus.VOTING, null, null, null);
+		UpcomingMeetingRow row20 = new UpcomingMeetingRow(20L, GROUP_ID, "Nhóm CNPM", "Họp 20",
+				MeetingStatus.VOTING, null, null, null);
+		UpcomingMeetingRow row25 = new UpcomingMeetingRow(25L, GROUP_ID, "Nhóm CNPM", "Họp 25",
+				MeetingStatus.CONFIRMED, Instant.parse("2026-12-01T09:00:00Z"),
+				Instant.parse("2026-12-01T10:00:00Z"), null);
+		UpcomingMeetingRow row30 = new UpcomingMeetingRow(30L, GROUP_ID, "Nhóm CNPM", "Họp 30",
+				MeetingStatus.VOTING, null, null, "https://meet.google.com/30");
 
-		DashboardResponse response = service.getDashboard(USER_ID, GROUP_ID);
+		// Cố tình trả về sai thứ tự để kiểm chứng DashboardService khôi phục đúng thứ tự theo topIds
+		given(this.dashboardQueryRepository.findUpcomingMeetingRowsByIds(topIds))
+			.willReturn(List.of(row11, row20, row30, row25, row12));
+		given(this.dashboardQueryRepository.findVotedMeetingIds(USER_ID, topIds))
+			.willReturn(Set.of(12L, 20L));
 
-		assertThat(response.selectedGroupId()).isEqualTo(GROUP_ID);
-		assertThat(response.upcomingMeetings())
+		DashboardResponse response = service.getDashboard(USER_ID, GROUP_ID, 0, 20);
+
+		assertThat(response.upcomingMeetings().totalItems()).isEqualTo(7L);
+		assertThat(response.upcomingMeetings().items())
 			.extracting(DashboardMeetingResponse::id)
-			.containsExactly(11L, 15L, 12L, 28L, 22L, 25L, 30L, 20L);
-		assertThat(response.upcomingMeetings())
+			.containsExactly(30L, 12L, 25L, 11L, 20L);
+		assertThat(response.upcomingMeetings().items())
 			.extracting(DashboardMeetingResponse::hasMyVote)
-			.containsExactly(true, false, false, false, false, true, false, false);
+			.containsExactly(false, true, false, false, true);
 	}
 
 }

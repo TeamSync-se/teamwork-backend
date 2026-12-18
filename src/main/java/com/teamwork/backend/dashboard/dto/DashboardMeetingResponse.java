@@ -20,8 +20,6 @@ public record DashboardMeetingResponse(
 		@JsonFormat(shape = JsonFormat.Shape.STRING)
 		Instant confirmedEndTime,
 		String externalLink,
-		boolean hasMyVote,
-		@JsonFormat(shape = JsonFormat.Shape.STRING)
-		Instant createdAt) {
+		boolean hasMyVote) {
 
 }

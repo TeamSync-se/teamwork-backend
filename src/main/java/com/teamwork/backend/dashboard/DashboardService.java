@@ -4,18 +4,21 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import com.teamwork.backend.common.access.GroupAccessService;
+import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.dashboard.DashboardQueryRepository.AssignedTaskRow;
 import com.teamwork.backend.dashboard.DashboardQueryRepository.UpcomingMeetingRow;
-import com.teamwork.backend.dashboard.dto.DashboardGroupSummaryResponse;
 import com.teamwork.backend.dashboard.dto.DashboardMeetingResponse;
 import com.teamwork.backend.dashboard.dto.DashboardResponse;
+import com.teamwork.backend.dashboard.dto.DashboardSectionResponse;
 import com.teamwork.backend.dashboard.dto.DashboardTaskResponse;
-import com.teamwork.backend.group.GroupMemberRepository;
-import com.teamwork.backend.meeting.MeetingStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,95 +30,101 @@ public class DashboardService {
 
 	static final int DUE_SOON_DAYS = 3;
 
-	private static final Comparator<UpcomingMeetingRow> CONFIRMED_ORDER = Comparator
-		.comparing(UpcomingMeetingRow::confirmedStartTime, Comparator.nullsLast(Comparator.naturalOrder()))
-		.thenComparing(UpcomingMeetingRow::id);
-
-	private static final Comparator<UpcomingMeetingRow> VOTING_ORDER = Comparator
-		.comparing(UpcomingMeetingRow::earliestSlotStartTime, Comparator.nullsLast(Comparator.naturalOrder()))
-		.thenComparing(UpcomingMeetingRow::createdAt, Comparator.nullsLast(Comparator.naturalOrder()))
-		.thenComparing(UpcomingMeetingRow::id);
-
-	private static final Comparator<UpcomingMeetingRow> UPCOMING_MEETING_ORDER = (first, second) -> {
-		boolean firstConfirmed = first.status() == MeetingStatus.CONFIRMED;
-		boolean secondConfirmed = second.status() == MeetingStatus.CONFIRMED;
-		if (firstConfirmed != secondConfirmed) {
-			return firstConfirmed ? -1 : 1;
-		}
-		return firstConfirmed ? CONFIRMED_ORDER.compare(first, second) : VOTING_ORDER.compare(first, second);
-	};
+	static final int TOP_SECTION_LIMIT = 5;
 
 	private final GroupAccessService groupAccessService;
-
-	private final GroupMemberRepository groupMemberRepository;
 
 	private final DashboardQueryRepository dashboardQueryRepository;
 
 	private final Clock clock;
 
-	public DashboardService(GroupAccessService groupAccessService, GroupMemberRepository groupMemberRepository,
-			DashboardQueryRepository dashboardQueryRepository, Clock clock) {
+	public DashboardService(GroupAccessService groupAccessService, DashboardQueryRepository dashboardQueryRepository,
+			Clock clock) {
 		this.groupAccessService = groupAccessService;
-		this.groupMemberRepository = groupMemberRepository;
 		this.dashboardQueryRepository = dashboardQueryRepository;
 		this.clock = clock;
 	}
 
 	/**
-	 * Tổng hợp nhiệm vụ được giao, hạn sắp đến và lịch họp sắp tới trong phạm vi các nhóm mà {@code currentUserId}
-	 * đang tham gia; khi {@code groupId} khác {@code null} thì kiểm tra quyền thành viên trước khi lọc theo nhóm đó.
+	 * Tổng hợp nhiệm vụ được giao có phân trang, tối đa 5 hạn sắp đến và tối đa 5 lịch họp sắp tới trong phạm vi
+	 * các nhóm mà {@code currentUserId} đang tham gia; khi {@code groupId} khác {@code null} thì kiểm tra quyền
+	 * thành viên trước khi lọc theo nhóm đó.
 	 */
 	@Transactional(readOnly = true)
-	public DashboardResponse getDashboard(Long currentUserId, Long groupId) {
+	public DashboardResponse getDashboard(Long currentUserId, Long groupId, int page, int size) {
 		if (groupId != null) {
 			this.groupAccessService.requireMember(groupId, currentUserId);
 		}
 
-		List<DashboardGroupSummaryResponse> groups = this.groupMemberRepository.findGroupsOfUser(currentUserId)
-			.stream()
-			.map((group) -> new DashboardGroupSummaryResponse(group.id(), group.name(), group.myRole()))
-			.toList();
-
-		if (groupId == null && groups.isEmpty()) {
-			return new DashboardResponse(null, List.of(), List.of(), List.of(), List.of());
-		}
-
-		LocalDate today = LocalDate.now(this.clock);
-		LocalDate dueSoonCutoff = today.plusDays(DUE_SOON_DAYS);
+		LocalDate dueSoonCutoff = LocalDate.now(this.clock).plusDays(DUE_SOON_DAYS);
 		Instant now = Instant.now(this.clock).truncatedTo(ChronoUnit.MICROS);
 
-		List<DashboardTaskResponse> assignedTasks = this.dashboardQueryRepository
-			.findAssignedOpenTasks(currentUserId, groupId)
+		PageResponse<DashboardTaskResponse> tasks = loadTasksPage(currentUserId, groupId, page, size);
+		DashboardSectionResponse<DashboardTaskResponse> upcomingDeadlines = loadUpcomingDeadlines(currentUserId,
+				groupId, dueSoonCutoff, tasks.totalItems());
+		DashboardSectionResponse<DashboardMeetingResponse> upcomingMeetings = loadUpcomingMeetings(currentUserId,
+				groupId, now);
+
+		return new DashboardResponse(tasks, upcomingDeadlines, upcomingMeetings);
+	}
+
+	private PageResponse<DashboardTaskResponse> loadTasksPage(Long currentUserId, Long groupId, int page, int size) {
+		long totalTasks = this.dashboardQueryRepository.countAssignedOpenTasks(currentUserId, groupId);
+		int totalPages = (totalTasks == 0) ? 0 : Math.toIntExact(Math.ceilDiv(totalTasks, size));
+		long offset = (long) page * size;
+		if (totalTasks == 0 || offset >= totalTasks) {
+			return new PageResponse<>(List.of(), page, size, totalTasks, totalPages);
+		}
+		List<DashboardTaskResponse> items = this.dashboardQueryRepository
+			.findAssignedOpenTasksPage(currentUserId, groupId, offset, size)
 			.stream()
-			.map((row) -> new DashboardTaskResponse(
-					row.id(),
-					row.groupId(),
-					row.groupName(),
-					row.title(),
-					row.description(),
-					row.dueDate(),
-					row.status(),
-					row.dueDate().isBefore(today)))
+			.map(DashboardService::toTaskResponse)
 			.toList();
+		return new PageResponse<>(items, page, size, totalTasks, totalPages);
+	}
 
-		List<DashboardTaskResponse> upcomingDeadlines = assignedTasks.stream()
-			.filter((task) -> !task.dueDate().isAfter(dueSoonCutoff))
-			.toList();
-
-		List<UpcomingMeetingRow> meetingRows = this.dashboardQueryRepository
-			.findUpcomingMeetings(currentUserId, groupId, now)
+	private DashboardSectionResponse<DashboardTaskResponse> loadUpcomingDeadlines(Long currentUserId, Long groupId,
+			LocalDate dueSoonCutoff, long totalOpenTasks) {
+		if (totalOpenTasks == 0) {
+			return new DashboardSectionResponse<>(List.of(), 0);
+		}
+		long totalDeadlines = this.dashboardQueryRepository.countUpcomingDeadlines(currentUserId, groupId,
+				dueSoonCutoff);
+		if (totalDeadlines == 0) {
+			return new DashboardSectionResponse<>(List.of(), 0);
+		}
+		List<DashboardTaskResponse> items = this.dashboardQueryRepository
+			.findTopUpcomingDeadlines(currentUserId, groupId, dueSoonCutoff, TOP_SECTION_LIMIT)
 			.stream()
-			.sorted(UPCOMING_MEETING_ORDER)
+			.map(DashboardService::toTaskResponse)
 			.toList();
+		return new DashboardSectionResponse<>(items, totalDeadlines);
+	}
 
-		Set<Long> votedMeetingIds = meetingRows.isEmpty()
-				? Set.of()
-				: this.dashboardQueryRepository.findVotedMeetingIds(
-						currentUserId,
-						meetingRows.stream().map(UpcomingMeetingRow::id).toList());
+	private DashboardSectionResponse<DashboardMeetingResponse> loadUpcomingMeetings(Long currentUserId, Long groupId,
+			Instant now) {
+		long totalMeetings = this.dashboardQueryRepository.countUpcomingMeetings(currentUserId, groupId, now);
+		if (totalMeetings == 0) {
+			return new DashboardSectionResponse<>(List.of(), 0);
+		}
+		List<Long> topIds = this.dashboardQueryRepository.findTopUpcomingMeetingIds(currentUserId, groupId, now,
+				TOP_SECTION_LIMIT);
+		if (topIds.isEmpty()) {
+			return new DashboardSectionResponse<>(List.of(), totalMeetings);
+		}
 
-		List<DashboardMeetingResponse> upcomingMeetings = meetingRows.stream()
-			.map((row) -> new DashboardMeetingResponse(
+		Map<Long, UpcomingMeetingRow> rowsById = this.dashboardQueryRepository.findUpcomingMeetingRowsByIds(topIds)
+			.stream()
+			.collect(Collectors.toMap(UpcomingMeetingRow::id, Function.identity()));
+		Set<Long> votedMeetingIds = this.dashboardQueryRepository.findVotedMeetingIds(currentUserId, topIds);
+
+		List<DashboardMeetingResponse> items = new ArrayList<>(topIds.size());
+		for (Long id : topIds) {
+			UpcomingMeetingRow row = rowsById.get(id);
+			if (row == null) {
+				throw new IllegalStateException("Không tìm thấy thông tin cuộc họp " + id);
+			}
+			items.add(new DashboardMeetingResponse(
 					row.id(),
 					row.groupId(),
 					row.groupName(),
@@ -124,11 +133,19 @@ public class DashboardService {
 					row.confirmedStartTime(),
 					row.confirmedEndTime(),
 					row.externalLink(),
-					votedMeetingIds.contains(row.id()),
-					row.createdAt()))
-			.toList();
+					votedMeetingIds.contains(id)));
+		}
+		return new DashboardSectionResponse<>(items, totalMeetings);
+	}
 
-		return new DashboardResponse(groupId, groups, assignedTasks, upcomingDeadlines, upcomingMeetings);
+	private static DashboardTaskResponse toTaskResponse(AssignedTaskRow row) {
+		return new DashboardTaskResponse(
+				row.id(),
+				row.title(),
+				row.groupId(),
+				row.groupName(),
+				row.status(),
+				row.dueDate());
 	}
 
 }
