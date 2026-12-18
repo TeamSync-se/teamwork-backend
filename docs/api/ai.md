@@ -4,16 +4,27 @@
 | --- | --- | --- |
 | `POST /api/groups/{groupId}/ai/summaries` | Yêu cầu AI tóm tắt một đoạn trao đổi của nhóm | 3.3 |
 
-API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên thường có quyền như nhau. Người ngoài nhóm (kể cả thành viên vừa bị loại) nhận `404 Not Found`.
+API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên thường có quyền như nhau. Người ngoài nhóm (kể cả thành viên vừa bị loại) nhận `404 Not Found`. Với nguồn `THREAD`, đối tượng gắn thread phải thuộc nhóm, nếu không cũng nhận `404 Not Found`.
 
 Backend chỉ đọc tin nhắn mà người gọi được phép xem rồi gửi cho dịch vụ AI (Google Gemini) (QĐ09). Khóa AI chỉ nằm ở backend; frontend không gọi thẳng dịch vụ AI. Bản tóm tắt **không được lưu**: mỗi lần gọi là một lần gọi AI mới, đóng màn hình là mất.
 
 ## 1. Nguồn tóm tắt
 
-| `sourceType` | Nguồn | Trạng thái |
-| --- | --- | --- |
-| `GROUP_CHAT` | Kênh tin nhắn chung của nhóm ([messages.md](messages.md)) | Đã có |
-| `THREAD` | Phản hồi trong thread của một tài nguyên hoặc nhiệm vụ, chọn bằng `targetType` và `targetId` | Có khi #24 merge. Trước đó backend trả `400 BAD_REQUEST` cho giá trị này |
+| `sourceType` | Nguồn |
+| --- | --- |
+| `GROUP_CHAT` | Kênh tin nhắn chung của nhóm ([messages.md](messages.md)) |
+| `THREAD` | Phản hồi trong thread của một tài nguyên hoặc nhiệm vụ ([threads.md](threads.md)), chọn bằng `targetType` và `targetId`. `RESOURCE` id 5 và `TASK` id 5 là hai thread khác nhau; không lẫn tin nhắn kênh nhóm. |
+
+Ví dụ tóm tắt thread của tài nguyên id `12`:
+
+```json
+{
+  "sourceType": "THREAD",
+  "targetType": "RESOURCE",
+  "targetId": 12,
+  "limit": 50
+}
+```
 
 ## 2. Dữ liệu gửi lên
 
@@ -30,8 +41,8 @@ Backend chỉ đọc tin nhắn mà người gọi được phép xem rồi gử
 | Trường | Quy tắc |
 | --- | --- |
 | `sourceType` | Bắt buộc, `"GROUP_CHAT"` hoặc `"THREAD"` (mục 1). |
-| `targetType` | `"RESOURCE"` hoặc `"TASK"`. Chỉ dùng với `THREAD` (sau #24), khi đó bắt buộc. Với `GROUP_CHAT` thì không gửi hoặc gửi `null`. |
-| `targetId` | Số nguyên. Chỉ dùng với `THREAD` (sau #24), khi đó bắt buộc và lớn hơn `0`. Với `GROUP_CHAT` thì không gửi hoặc gửi `null`. |
+| `targetType` | `"RESOURCE"` hoặc `"TASK"`, phân biệt hoa/thường. Bắt buộc với `THREAD`. Với `GROUP_CHAT` thì không gửi hoặc gửi `null`. |
+| `targetId` | Số nguyên lớn hơn `0`: id tài nguyên hoặc nhiệm vụ thuộc nhóm. Bắt buộc với `THREAD`. Với `GROUP_CHAT` thì không gửi hoặc gửi `null`. |
 | `limit` | Tùy chọn, từ `1` đến `100`, mặc định `50`. Số tin nhắn **gần nhất** tối đa trong phạm vi. |
 | `from`, `to` | Tùy chọn, chuỗi ISO 8601 **có múi giờ hoặc offset** (ví dụ `2026-12-16T00:00:00+07:00` hoặc `2026-12-15T17:00:00Z`). Chỉ lấy tin nhắn có `createdAt` trong `[from, to]`, tính cả hai đầu; không gửi đầu nào thì không giới hạn đầu đó. Gửi cả hai thì `from` không được sau `to`. |
 
@@ -75,14 +86,14 @@ API trả lỗi `application/problem+json` theo [quy ước chung](conventions.m
 
 | HTTP | `code` | Trường hợp |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | Thiếu `sourceType` (`field` là `sourceType`); `GROUP_CHAT` kèm `targetType` hoặc `targetId` khác `null` (`field` là trường đó); `limit` ngoài `[1, 100]` (`field` là `limit`); `from` sau `to` (`field` là `to`). Mỗi trường sai là một phần tử trong `errors`. |
-| 400 | `BAD_REQUEST` | Body JSON hỏng; `sourceType` không thuộc danh sách hợp lệ ở mục 1 (gồm cả `"THREAD"` trước khi #24 merge); `targetType` khác `"RESOURCE"` và `"TASK"`; `from`, `to` không phải chuỗi ISO 8601 có múi giờ hoặc offset; `limit`, `targetId` hoặc `groupId` không phải số. |
+| 400 | `VALIDATION_ERROR` | Thiếu `sourceType` (`field` là `sourceType`); `GROUP_CHAT` kèm `targetType` hoặc `targetId` khác `null` (`field` là trường đó); `THREAD` thiếu `targetType` (`field` là `targetType`, `"Loại đối tượng không được để trống"`), thiếu `targetId` (`field` là `targetId`, `"Mã đối tượng không được để trống"`) hoặc `targetId <= 0` (`field` là `targetId`, `"Mã đối tượng phải lớn hơn 0"`); `limit` ngoài `[1, 100]` (`field` là `limit`); `from` sau `to` (`field` là `to`). Mỗi trường sai là một phần tử trong `errors`. |
+| 400 | `BAD_REQUEST` | Body JSON hỏng; `sourceType` không thuộc danh sách hợp lệ ở mục 1; `targetType` khác `"RESOURCE"` và `"TASK"` (kể cả sai hoa/thường); `from`, `to` không phải chuỗi ISO 8601 có múi giờ hoặc offset; `limit`, `targetId` hoặc `groupId` không phải số. |
 | 400 | `INSUFFICIENT_CONTENT` | Phạm vi có ít hơn `2` tin nhắn hoặc tổng độ dài dưới `50` ký tự. Không có trường `errors`. Frontend hiện `detail` và gợi ý chọn phạm vi rộng hơn. |
 | 401 | `UNAUTHORIZED` | Thiếu JWT, JWT sai hoặc hết hạn. |
-| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: `"Không tìm thấy nhóm"`). |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: `"Không tìm thấy nhóm"`). Với `THREAD`: tài nguyên hoặc nhiệm vụ không tồn tại, đã bị xóa hoặc thuộc nhóm khác (`detail`: `"Không tìm thấy tài nguyên"` hoặc `"Không tìm thấy nhiệm vụ"`). |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Gửi với `Content-Type` khác `application/json`. |
 | 502 | `EXTERNAL_SERVICE_ERROR` | Dịch vụ AI trả lỗi (kể cả khi hết hạn mức miễn phí) hoặc trả nội dung không dùng được (`detail`: `"Dịch vụ AI đang gặp lỗi, vui lòng thử lại sau"`). Gọi lại được. |
 | 503 | `EXTERNAL_SERVICE_ERROR` | Dịch vụ AI quá thời gian chờ hoặc không kết nối được (`detail`: `"Dịch vụ AI không phản hồi, vui lòng thử lại sau"`). Gọi lại được. |
 | 500 | `INTERNAL_ERROR` | Lỗi không lường trước ở backend. |
 
-Thứ tự kiểm tra: `401` → `415` → lỗi đầu vào (`400 BAD_REQUEST`, `400 VALIDATION_ERROR`) → quyền trong nhóm (`404`) → đủ nội dung (`400 INSUFFICIENT_CONTENT`) → gọi AI (`502`, `503`). Các lỗi trước bước gọi AI không tốn lượt gọi AI. Lỗi của dịch vụ AI không làm thay đổi dữ liệu và không ảnh hưởng tới nhắn tin.
+Thứ tự kiểm tra: `401` → `415` → lỗi đầu vào (`400 BAD_REQUEST`, `400 VALIDATION_ERROR`) → quyền trong nhóm, rồi đối tượng gắn thread với `THREAD` (`404`) → đủ nội dung (`400 INSUFFICIENT_CONTENT`) → gọi AI (`502`, `503`). Các lỗi trước bước gọi AI không tốn lượt gọi AI. Lỗi của dịch vụ AI không làm thay đổi dữ liệu và không ảnh hưởng tới nhắn tin.

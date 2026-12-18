@@ -3,7 +3,7 @@ package com.teamwork.backend.ai;
 import java.time.Instant;
 
 /**
- * Một tin nhắn đưa vào bản tóm tắt, không phụ thuộc nguồn (tin nhắn nhóm #16, sau này phản hồi thread #24), để
+ * Một tin nhắn đưa vào bản tóm tắt, không phụ thuộc nguồn (tin nhắn nhóm #16 hoặc phản hồi thread #24), để
  * {@link AiSummarizer} chỉ cần biết người gửi, nội dung và thời điểm.
  *
  * @param senderName họ tên người gửi
