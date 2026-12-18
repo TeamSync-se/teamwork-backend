@@ -12,7 +12,7 @@ import jakarta.validation.Payload;
 /**
  * Ràng buộc giữa các trường của {@link AiSummaryRequest}: khi gửi cả {@code from} và {@code to} thì
  * {@code from <= to} (dùng {@link #message()}); nguồn {@code GROUP_CHAT} không nhận {@code targetType} và
- * {@code targetId}.
+ * {@code targetId}; nguồn {@code THREAD} bắt buộc hai trường này, với {@code targetId} lớn hơn 0.
  */
 @Documented
 @Constraint(validatedBy = AiSummaryRequestValidator.class)

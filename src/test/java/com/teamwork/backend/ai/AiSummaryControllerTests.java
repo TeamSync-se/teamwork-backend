@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +38,7 @@ import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.group.WorkGroup;
 import com.teamwork.backend.group.WorkGroupRepository;
 import com.teamwork.backend.message.MessageRepository;
+import com.teamwork.backend.thread.ThreadTargetType;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.junit.jupiter.api.AfterAll;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -64,7 +67,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * API AI tóm tắt trao đổi (#25), theo {@code docs/api/ai.md}.
+ * API AI tóm tắt trao đổi (#25 nguồn {@code GROUP_CHAT}, #84 nguồn {@code THREAD}), theo {@code docs/api/ai.md}.
  * <p>
  * Test không gọi Google: {@code app.ai.base-url} trỏ sang một máy chủ HTTP giả trên loopback, ghi lại request nhận
  * được và trả lời theo từng test. Nhờ vậy test kiểm tra được request thật mà backend gửi cho Gemini (đường dẫn, khóa
@@ -127,6 +130,9 @@ class AiSummaryControllerTests {
 
 	@AfterEach
 	void cleanDatabase() {
+		jdbc.update("DELETE FROM thread_messages");
+		jdbc.update("DELETE FROM tasks");
+		jdbc.update("DELETE FROM resources");
 		messages.deleteAllInBatch();
 		memberships.deleteAllInBatch();
 		groups.deleteAllInBatch();
@@ -323,14 +329,17 @@ class AiSummaryControllerTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "{not-json", "", "[]", "{\"sourceType\":\"THREAD\"}", "{\"sourceType\":\"abc\"}",
+	@ValueSource(strings = { "{not-json", "", "[]", "{\"sourceType\":\"abc\"}", "{\"sourceType\":\"thread\"}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"limit\":\"abc\"}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"from\":\"2026-12-01T15:00:00\"}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"to\":\"2026-12-01\"}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"from\":1764576000}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"to\":\"abc\"}",
 			"{\"sourceType\":\"GROUP_CHAT\",\"targetType\":\"abc\"}",
-			"{\"sourceType\":\"GROUP_CHAT\",\"targetId\":\"abc\"}" })
+			"{\"sourceType\":\"GROUP_CHAT\",\"targetId\":\"abc\"}",
+			"{\"sourceType\":\"THREAD\",\"targetType\":\"abc\",\"targetId\":1}",
+			"{\"sourceType\":\"THREAD\",\"targetType\":\"resource\",\"targetId\":1}",
+			"{\"sourceType\":\"THREAD\",\"targetType\":\"RESOURCE\",\"targetId\":\"abc\"}" })
 	void rejectsMalformedBodyWithBadRequest(String body) throws Exception {
 		problem(mvc.perform(summarize(member, group.getId(), body)), 400, "BAD_REQUEST")
 			.andExpect(jsonPath("$.errors").doesNotExist());
@@ -373,6 +382,187 @@ class AiSummaryControllerTests {
 
 		jdbc.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.getId(), member.getId());
 		expectNotFound(member, group.getId());
+
+		assertThat(GEMINI.requests()).isEmpty();
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "LEADER, RESOURCE", "LEADER, TASK", "MEMBER, RESOURCE", "MEMBER, TASK" })
+	void leaderAndMemberGetSummaryOfThread(GroupRole role, ThreadTargetType targetType) throws Exception {
+		User actor = role == GroupRole.LEADER ? leader : member;
+		long targetId = insertTarget(group, targetType);
+		insertReply(group, targetType, targetId, leader, "Mọi người xem giúp bản thiết kế màn hình nhóm nhé.", T0);
+		insertReply(group, targetType, targetId, member, "Mình đã xem, cần bổ sung trạng thái lỗi cho form.",
+				T0.plusSeconds(300));
+		long before = countReplies();
+
+		mvc.perform(summarize(actor, group.getId(), thread(targetType, targetId)))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+			.andExpect(jsonPath("$.summary").value("Bản tóm tắt giả"))
+			.andExpect(jsonPath("$.disclaimer").value(AiSummaryService.DISCLAIMER))
+			.andExpect(jsonPath("$.sourceType").value("THREAD"))
+			.andExpect(jsonPath("$.targetType").value(targetType.name()))
+			.andExpect(jsonPath("$.targetId").value(targetId))
+			.andExpect(jsonPath("$.messageCount").value(2))
+			.andExpect(jsonPath("$.fromMessageAt").value("2026-12-01T08:00:00Z"))
+			.andExpect(jsonPath("$.toMessageAt").value("2026-12-01T08:05:00Z"));
+
+		assertThat(GEMINI.requests()).hasSize(1);
+		assertThat(transcriptLines()).containsExactly(TRANSCRIPT_HEADER,
+				"[15:00 01/12/2026] Trần Hoàng Nam: Mọi người xem giúp bản thiết kế màn hình nhóm nhé.",
+				"[15:05 01/12/2026] Lê Thị Mai: Mình đã xem, cần bổ sung trạng thái lỗi cho form.");
+		assertThat(countReplies()).as("không lưu bản tóm tắt, không đổi phản hồi").isEqualTo(before);
+	}
+
+	@Test
+	void threadSummaryReadsOnlyThatThread() throws Exception {
+		// RESOURCE và TASK cùng id là hai thread khác nhau.
+		long sameId = 84_000_001L;
+		insertTargetWithId(group, ThreadTargetType.RESOURCE, sameId);
+		insertTargetWithId(group, ThreadTargetType.TASK, sameId);
+		long otherResource = insertTarget(group, ThreadTargetType.RESOURCE);
+		WorkGroup otherGroup = groups.save(new WorkGroup("Nhóm khác #84", null));
+		for (int i = 0; i < 4; i++) {
+			insertReply(group, ThreadTargetType.RESOURCE, sameId, (i % 2 == 0) ? leader : member,
+					"Phản hồi số %d của thread tài nguyên, đủ dài để tóm tắt.".formatted(i + 1),
+					T0.plusSeconds(60L * i));
+		}
+		insertReply(group, ThreadTargetType.TASK, sameId, member, "Phản hồi của nhiệm vụ cùng id, không được lẫn.",
+				T0.plusSeconds(30));
+		insertReply(group, ThreadTargetType.TASK, sameId, leader, "Phản hồi thứ hai của nhiệm vụ cùng id đó.",
+				T0.plusSeconds(400));
+		insertReply(group, ThreadTargetType.RESOURCE, otherResource, member, "Phản hồi của một tài nguyên khác.",
+				T0.plusSeconds(90));
+		insertReply(otherGroup, ThreadTargetType.RESOURCE, sameId, leader, "Phản hồi nằm ở nhóm khác.",
+				T0.plusSeconds(100));
+		insert(group, leader, "Tin nhắn kênh nhóm, không thuộc thread nào.", T0.plusSeconds(120));
+
+		// Không giới hạn: đủ bốn phản hồi của đúng thread, xếp từ cũ đến mới.
+		mvc.perform(summarize(member, group.getId(), thread(ThreadTargetType.RESOURCE, sameId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.messageCount").value(4))
+			.andExpect(jsonPath("$.fromMessageAt").value("2026-12-01T08:00:00Z"))
+			.andExpect(jsonPath("$.toMessageAt").value("2026-12-01T08:03:00Z"));
+		assertThat(transcriptLines()).containsExactly(TRANSCRIPT_HEADER,
+				"[15:00 01/12/2026] Trần Hoàng Nam: Phản hồi số 1 của thread tài nguyên, đủ dài để tóm tắt.",
+				"[15:01 01/12/2026] Lê Thị Mai: Phản hồi số 2 của thread tài nguyên, đủ dài để tóm tắt.",
+				"[15:02 01/12/2026] Trần Hoàng Nam: Phản hồi số 3 của thread tài nguyên, đủ dài để tóm tắt.",
+				"[15:03 01/12/2026] Lê Thị Mai: Phản hồi số 4 của thread tài nguyên, đủ dài để tóm tắt.");
+
+		// limit lấy các phản hồi gần nhất.
+		mvc.perform(summarize(member, group.getId(), thread(ThreadTargetType.RESOURCE, sameId, "\"limit\":2")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.messageCount").value(2))
+			.andExpect(jsonPath("$.fromMessageAt").value("2026-12-01T08:02:00Z"));
+		assertThat(transcriptLines()).hasSize(3)
+			.endsWith("[15:03 01/12/2026] Lê Thị Mai: Phản hồi số 4 của thread tài nguyên, đủ dài để tóm tắt.");
+
+		// [from, to] tính cả hai đầu, hai đầu khác offset vẫn so đúng.
+		mvc.perform(summarize(member, group.getId(), thread(ThreadTargetType.RESOURCE, sameId,
+				"\"from\":\"2026-12-01T15:01:00+07:00\",\"to\":\"2026-12-01T08:02:00Z\"")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.messageCount").value(2))
+			.andExpect(jsonPath("$.fromMessageAt").value("2026-12-01T08:01:00Z"))
+			.andExpect(jsonPath("$.toMessageAt").value("2026-12-01T08:02:00Z"));
+
+		// Thread của TASK cùng id chỉ có phản hồi của nó.
+		mvc.perform(summarize(member, group.getId(), thread(ThreadTargetType.TASK, sameId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.targetType").value("TASK"))
+			.andExpect(jsonPath("$.messageCount").value(2));
+		assertThat(transcriptLines()).containsExactly(TRANSCRIPT_HEADER,
+				"[15:00 01/12/2026] Lê Thị Mai: Phản hồi của nhiệm vụ cùng id, không được lẫn.",
+				"[15:06 01/12/2026] Trần Hoàng Nam: Phản hồi thứ hai của nhiệm vụ cùng id đó.");
+
+		assertThat(GEMINI.requests()).hasSize(4);
+	}
+
+	@Test
+	void rejectsThreadWithoutTargetWithValidationError() throws Exception {
+		long resourceId = insertTarget(group, ThreadTargetType.RESOURCE);
+		expectValidationError("{\"sourceType\":\"THREAD\",\"targetId\":" + resourceId + "}", "targetType",
+				"Loại đối tượng không được để trống");
+		expectValidationError("{\"sourceType\":\"THREAD\",\"targetType\":null,\"targetId\":" + resourceId + "}",
+				"targetType", "Loại đối tượng không được để trống");
+		expectValidationError("{\"sourceType\":\"THREAD\",\"targetType\":\"RESOURCE\"}", "targetId",
+				"Mã đối tượng không được để trống");
+		for (long targetId : new long[] { 0, -1 }) {
+			expectValidationError(thread(ThreadTargetType.RESOURCE, targetId), "targetId",
+					"Mã đối tượng phải lớn hơn 0");
+		}
+		problem(mvc.perform(summarize(member, group.getId(), "{\"sourceType\":\"THREAD\"}")), 400, "VALIDATION_ERROR")
+			.andExpect(jsonPath("$.errors[*].field", containsInAnyOrder("targetType", "targetId")));
+
+		// Lỗi đầu vào được kiểm tra trước quyền trong nhóm
+		User outsider = users.save(new User("Người ngoài", "outsider84@example.com", "test"));
+		expectValidationError(outsider, thread(ThreadTargetType.TASK, 0), "targetId", "Mã đối tượng phải lớn hơn 0");
+
+		assertThat(GEMINI.requests()).isEmpty();
+	}
+
+	@Test
+	void rejectsThreadWithTooLittleContentWithoutCallingAi() throws Exception {
+		long taskId = insertTarget(group, ThreadTargetType.TASK);
+		String body = thread(ThreadTargetType.TASK, taskId);
+
+		// Thread chưa có phản hồi nào
+		expectInsufficientContent(body);
+
+		// Chỉ một phản hồi, dù dài
+		insertReply(group, ThreadTargetType.TASK, taskId, leader,
+				"Một phản hồi rất dài nhưng chỉ có một phản hồi thì chưa đủ để tóm tắt thread.", T0);
+		expectInsufficientContent(body);
+
+		// Hai phản hồi nhưng tổng độ dài sau khi bỏ khoảng trắng chỉ 49 ký tự
+		jdbc.update("DELETE FROM thread_messages");
+		insertReply(group, ThreadTargetType.TASK, taskId, leader, "a".repeat(25), T0);
+		insertReply(group, ThreadTargetType.TASK, taskId, member, "  " + "b".repeat(24) + "  ", T0.plusSeconds(60));
+		expectInsufficientContent(body);
+
+		// Tin nhắn kênh nhóm không được tính vào nội dung của thread
+		insert(group, leader, "Tin nhắn kênh nhóm dài, không được tính vào nội dung của thread.", T0.plusSeconds(120));
+		expectInsufficientContent(body);
+
+		assertThat(GEMINI.requests()).isEmpty();
+	}
+
+	@Test
+	void threadNotFoundForMissingDeletedOrForeignTargetAndOutsiders() throws Exception {
+		long resourceId = insertTarget(group, ThreadTargetType.RESOURCE);
+		long taskId = insertTarget(group, ThreadTargetType.TASK);
+		insertEnoughReplies(group, ThreadTargetType.RESOURCE, resourceId);
+		insertEnoughReplies(group, ThreadTargetType.TASK, taskId);
+		User outsider = users.save(new User("Người ngoài", "outsider84@example.com", "test"));
+		WorkGroup otherGroup = groups.save(new WorkGroup("Nhóm khác #84", null));
+		memberships.save(new GroupMember(otherGroup, outsider, GroupRole.LEADER));
+		long foreignResource = insertTarget(otherGroup, ThreadTargetType.RESOURCE);
+		long foreignTask = insertTarget(otherGroup, ThreadTargetType.TASK);
+		insertEnoughReplies(otherGroup, ThreadTargetType.RESOURCE, foreignResource);
+		insertEnoughReplies(otherGroup, ThreadTargetType.TASK, foreignTask);
+
+		// Đối tượng thuộc nhóm khác hoặc không tồn tại
+		expectNotFound(member, group.getId(), thread(ThreadTargetType.RESOURCE, foreignResource),
+				"Không tìm thấy tài nguyên");
+		expectNotFound(member, group.getId(), thread(ThreadTargetType.TASK, foreignTask), "Không tìm thấy nhiệm vụ");
+		expectNotFound(member, group.getId(), thread(ThreadTargetType.RESOURCE, 84_999_999L),
+				"Không tìm thấy tài nguyên");
+		expectNotFound(member, group.getId(), thread(ThreadTargetType.TASK, 84_999_999L), "Không tìm thấy nhiệm vụ");
+
+		// Người ngoài nhóm, nhóm không tồn tại, thành viên vừa bị loại
+		expectNotFound(outsider, group.getId(), thread(ThreadTargetType.RESOURCE, resourceId), NOT_FOUND_DETAIL);
+		expectNotFound(member, otherGroup.getId(), thread(ThreadTargetType.RESOURCE, foreignResource),
+				NOT_FOUND_DETAIL);
+		expectNotFound(member, otherGroup.getId() + 1000, thread(ThreadTargetType.TASK, taskId), NOT_FOUND_DETAIL);
+		jdbc.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.getId(), member.getId());
+		expectNotFound(member, group.getId(), thread(ThreadTargetType.TASK, taskId), NOT_FOUND_DETAIL);
+
+		// Đối tượng đã bị xóa: phản hồi cũ còn trong thread_messages nhưng không tóm tắt được nữa
+		jdbc.update("DELETE FROM resources WHERE id = ?", resourceId);
+		jdbc.update("DELETE FROM tasks WHERE id = ?", taskId);
+		expectNotFound(leader, group.getId(), thread(ThreadTargetType.RESOURCE, resourceId),
+				"Không tìm thấy tài nguyên");
+		expectNotFound(leader, group.getId(), thread(ThreadTargetType.TASK, taskId), "Không tìm thấy nhiệm vụ");
 
 		assertThat(GEMINI.requests()).isEmpty();
 	}
@@ -504,6 +694,71 @@ class AiSummaryControllerTests {
 
 	private long countMessages() {
 		return jdbc.queryForObject("SELECT COUNT(*) FROM messages", Long.class);
+	}
+
+	private void expectNotFound(User user, Object groupId, String body, String detail) throws Exception {
+		problem(mvc.perform(summarize(user, groupId, body)), 404, "NOT_FOUND")
+			.andExpect(jsonPath("$.detail").value(detail));
+	}
+
+	/** Body tóm tắt thread của một đối tượng; {@code extra} là các trường JSON thêm vào, ví dụ {@code "limit":2}. */
+	private static String thread(ThreadTargetType targetType, long targetId, String... extra) {
+		StringBuilder body = new StringBuilder("{\"sourceType\":\"THREAD\",\"targetType\":\"%s\",\"targetId\":%d"
+			.formatted(targetType.name(), targetId));
+		for (String field : extra) {
+			body.append(',').append(field);
+		}
+		return body.append('}').toString();
+	}
+
+	private long insertTarget(WorkGroup owner, ThreadTargetType targetType) {
+		if (targetType == ThreadTargetType.RESOURCE) {
+			return jdbc.queryForObject("""
+					INSERT INTO resources (group_id, uploader_id, file_name, content_type, size_bytes, storage_key)
+					VALUES (?, ?, 'thiet-ke.pdf', 'application/pdf', 128, ?)
+					RETURNING id
+					""", Long.class, owner.getId(), leader.getId(), "test/" + UUID.randomUUID());
+		}
+		return jdbc.queryForObject("""
+				INSERT INTO tasks (group_id, title, due_date, status, assignee_id, creator_id)
+				VALUES (?, 'Thiết kế màn hình nhóm', '2026-12-25', 'TODO', ?, ?)
+				RETURNING id
+				""", Long.class, owner.getId(), member.getId(), leader.getId());
+	}
+
+	private void insertTargetWithId(WorkGroup owner, ThreadTargetType targetType, long id) {
+		if (targetType == ThreadTargetType.RESOURCE) {
+			jdbc.update("""
+					INSERT INTO resources (id, group_id, uploader_id, file_name, content_type, size_bytes, storage_key)
+					VALUES (?, ?, ?, 'thiet-ke.pdf', 'application/pdf', 128, ?)
+					""", id, owner.getId(), leader.getId(), "test/" + UUID.randomUUID());
+			return;
+		}
+		jdbc.update("""
+				INSERT INTO tasks (id, group_id, title, due_date, status, assignee_id, creator_id)
+				VALUES (?, ?, 'Thiết kế màn hình nhóm', '2026-12-25', 'TODO', ?, ?)
+				""", id, owner.getId(), member.getId(), leader.getId());
+	}
+
+	private long insertReply(WorkGroup owner, ThreadTargetType targetType, long targetId, User sender, String content,
+			Instant createdAt) {
+		return jdbc.queryForObject("""
+				INSERT INTO thread_messages (group_id, target_type, target_id, sender_id, content, created_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				RETURNING id
+				""", Long.class, owner.getId(), targetType.name(), targetId, sender.getId(), content,
+				Timestamp.from(createdAt));
+	}
+
+	/** Hai phản hồi đủ nội dung, để lỗi 404 không bị lẫn với {@code INSUFFICIENT_CONTENT}. */
+	private void insertEnoughReplies(WorkGroup owner, ThreadTargetType targetType, long targetId) {
+		insertReply(owner, targetType, targetId, leader, "Mọi người xem giúp bản thiết kế màn hình nhóm nhé.", T0);
+		insertReply(owner, targetType, targetId, member, "Mình đã xem, cần bổ sung trạng thái lỗi cho form.",
+				T0.plusSeconds(60));
+	}
+
+	private long countReplies() {
+		return jdbc.queryForObject("SELECT COUNT(*) FROM thread_messages", Long.class);
 	}
 
 	private MockHttpServletRequestBuilder summarize(User user, Object groupId, String body) {
