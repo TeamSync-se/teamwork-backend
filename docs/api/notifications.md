@@ -1,6 +1,5 @@
 # Hợp đồng API — Thông báo trong ứng dụng (F3)
 
-> **Trạng thái** — Nội dung và các quy ước bổ sung ở mục 9 đã được duyệt, chờ merge vào `main`.
 > **Hiệu lực** — Sau khi được merge vào `main`. Thay đổi theo mục 8 của [quy ước API chung](conventions.md).
 > **Issue backend** — [#26](https://github.com/TeamSync-se/teamwork-backend/issues/26). Tích hợp sự kiện nhiệm vụ #20–#22, cuộc họp #27/#30 và realtime #17.
 > **Issue frontend** — [FE #21](https://github.com/TeamSync-se/teamsync-frontend/issues/21).
@@ -311,8 +310,8 @@ Các lỗi chuẩn như sai phương thức HTTP, lỗi máy chủ và response 
 | Nội dung | Quy ước | Căn cứ |
 |---|---|---|
 | Boolean và đầu vào rỗng | `isRead` chỉ nhận đúng chuỗi `true` hoặc `false`. `isRead=` trả `400 BAD_REQUEST`. Khi chọn “Tất cả”, FE bỏ tham số. `page=` và `size=` dùng mặc định như khi bỏ tham số | AC đã quy định true/false và lỗi sai kiểu, chưa quy định chuỗi rỗng |
-| Chu kỳ scheduler | Chạy mỗi 5 phút, cấu hình qua property `app.notifications.deadline-scan-delay`, mặc định `PT5M` | Cụ thể hóa chu kỳ mặc định theo yêu cầu AC |
-| Nội dung thông báo | Dùng tiếng Việt nêu sự kiện, tên nhiệm vụ/cuộc họp và tên nhóm. Ví dụ ở mục 2 là mẫu câu đã duyệt | PA03 yêu cầu đủ ngữ cảnh |
+| Chu kỳ scheduler | Chạy mỗi 5 phút, cấu hình qua property `app.notifications.deadline-scan-delay` hoặc biến môi trường `NOTIFICATIONS_DEADLINE_SCAN_DELAY`, mặc định `PT5M` | Cụ thể hóa chu kỳ mặc định theo yêu cầu AC |
+| Nội dung thông báo | Dùng tiếng Việt nêu sự kiện, tên nhiệm vụ/cuộc họp và tên nhóm. Ví dụ ở mục 2 minh họa mẫu câu | PA03 yêu cầu đủ ngữ cảnh |
 | Payload STOMP | Dùng đối tượng chín trường ở mục 2 làm nội dung khung `MESSAGE`, không bọc thêm | Cụ thể hóa cấu trúc thông báo đẩy qua kênh riêng theo yêu cầu AC |
 
-Các quy ước trong bảng trên đã được duyệt cùng nội dung hợp đồng. Ví dụ JSON minh họa dữ liệu, frontend xử lý theo trường và mã lỗi.
+Các quy ước trong bảng trên bổ sung chi tiết cho AC. Ví dụ JSON minh họa dữ liệu, frontend xử lý theo trường và mã lỗi.

@@ -30,6 +30,7 @@ import com.teamwork.backend.user.UserRepository;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -53,12 +54,15 @@ public class TaskService {
 
 	private final Clock clock;
 
+	private final ApplicationEventPublisher events;
+
 	public TaskService(TaskRepository taskRepository, GroupAccessService groupAccessService,
-			UserRepository userRepository, Clock clock) {
+			UserRepository userRepository, Clock clock, ApplicationEventPublisher events) {
 		this.taskRepository = taskRepository;
 		this.groupAccessService = groupAccessService;
 		this.userRepository = userRepository;
 		this.clock = clock;
+		this.events = events;
 	}
 
 	/**
@@ -116,6 +120,7 @@ public class TaskService {
 		Task task = new Task(groupId, request.title(), request.description(), request.dueDate(), request.assigneeId(),
 				currentUserId, now);
 		Task saved = this.taskRepository.save(task);
+		this.events.publishEvent(TaskNotificationEvent.assigned(saved, currentUserId));
 		return toDetailResponse(saved);
 	}
 
@@ -138,9 +143,13 @@ public class TaskService {
 		String nextTitle = request.titleProvided() ? request.title() : task.getTitle();
 		String nextDescription = request.descriptionProvided() ? request.description() : task.getDescription();
 		LocalDate nextDueDate = request.dueDateProvided() ? request.dueDate() : task.getDueDate();
+		boolean dueDateChanged = !task.getDueDate().equals(nextDueDate);
 		Instant now = Instant.now(this.clock);
 		task.updateDetails(nextTitle, nextDescription, nextDueDate, now);
 		Task saved = this.taskRepository.save(task);
+		if (dueDateChanged) {
+			this.events.publishEvent(TaskNotificationEvent.updated(saved, currentUserId));
+		}
 		return toDetailResponse(saved);
 	}
 
@@ -152,6 +161,7 @@ public class TaskService {
 		}
 		if (!task.getAssigneeId().equals(assigneeId)) {
 			task.reassignTo(assigneeId, this.clock.instant());
+			this.events.publishEvent(TaskNotificationEvent.assigned(task, currentUserId));
 		}
 		return toDetailResponse(task);
 	}
@@ -180,6 +190,7 @@ public class TaskService {
 		}
 		if (task.getStatus() != status) {
 			task.changeStatus(status, this.clock.instant());
+			this.events.publishEvent(TaskNotificationEvent.updated(task, currentUserId));
 		}
 		return toDetailResponse(task);
 	}

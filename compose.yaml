@@ -40,6 +40,7 @@ services:
       AI_MODEL: ${AI_MODEL:-}
       AI_BASE_URL: ${AI_BASE_URL:-https://generativelanguage.googleapis.com}
       AI_TIMEOUT: ${AI_TIMEOUT:-30s}
+      NOTIFICATIONS_DEADLINE_SCAN_DELAY: ${NOTIFICATIONS_DEADLINE_SCAN_DELAY:-PT5M}
     ports:
       - "8080:8080"
     healthcheck:
