@@ -29,7 +29,7 @@ Client chỉ được `SUBSCRIBE` vào các đích khớp đúng hợp đồng d
 | --- | --- | --- |
 | `/topic/groups/{groupId}/messages` | Thành viên hiện tại của nhóm `{groupId}` (`groupId` là số nguyên dương) | Một tin nhắn đúng cấu trúc mục "Cấu trúc một tin nhắn" của [messages.md](messages.md), không bọc thêm. |
 | `/topic/groups/{groupId}/thread-messages` | Thành viên hiện tại của nhóm `{groupId}` (`groupId` là số nguyên dương) | Một phản hồi thread đúng cấu trúc mục "Cấu trúc một phản hồi" của [threads.md](threads.md), không bọc thêm. |
-| `/user/queue/notifications` | Chính người dùng đã đăng nhập | Thông báo cá nhân, định nghĩa chi tiết ở issue #26. |
+| `/user/queue/notifications` | Chính người dùng đã đăng nhập | Một thông báo cá nhân đủ chín trường theo [notifications.md](notifications.md) mục 2, không bọc thêm. |
 
 - Mọi đích ngoài danh sách trên (ví dụ `/topic/groups`, `/topic/**`, `/queue/**` trực tiếp) đều bị từ chối.
 
@@ -67,6 +67,8 @@ Khi khung STOMP từ client bị từ chối, server trả về khung `ERROR` v�
 5. **Đồng bộ sau khi nối lại:** Sau khi kết nối lại thành công, gọi lại `GET /api/groups/{groupId}/messages?page=0&size=20` để lấy các tin có thể đã phát trong lúc mất kết nối; nếu đang mở một thread, gọi thêm `GET /api/groups/{groupId}/thread-messages?targetType=<RESOURCE|TASK>&targetId=<id>&page=0&size=20` để lấy các phản hồi mới nhất, rồi ghép và bỏ trùng theo `id`.
 
 ## 8. Giới hạn hiện tại
+
+Thông báo cá nhân chỉ được phát sau khi lưu thành công và kiểm tra lại người nhận còn thuộc nhóm nguồn. Khi kết nối lại, gọi `GET /api/notifications` và làm mới số chưa đọc theo [notifications.md](notifications.md) mục 7. Đồng bộ trạng thái đọc qua REST.
 
 - Backend chạy trên một máy chủ với **simple broker trong bộ nhớ** (chưa dùng broker ngoài như RabbitMQ/Redis).
 - Tin nhắn được phát trong khoảng thời gian client mất kết nối không được broker lưu đệm hay gửi lại qua STOMP; client lấy lại qua REST như mục 7.

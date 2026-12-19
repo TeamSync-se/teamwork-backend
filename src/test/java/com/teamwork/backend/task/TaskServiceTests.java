@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -68,6 +69,9 @@ class TaskServiceTests {
 	@Mock
 	private UserRepository userRepository;
 
+	@Mock
+	private ApplicationEventPublisher events;
+
 	private User leader;
 
 	private User assignee;
@@ -84,7 +88,7 @@ class TaskServiceTests {
 	void createTaskUsesVietnamDateAfterMidnightUtcOffset() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		given(this.groupAccessService.requireRole(GROUP_ID, LEADER_ID, GroupRole.LEADER))
 			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
@@ -123,7 +127,7 @@ class TaskServiceTests {
 		Instant patchAt = Instant.parse("2026-11-30T09:15:45.789Z");
 		Clock fixedClock = Clock.fixed(patchAt, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		Task existing = new Task(GROUP_ID, "Tiêu đề cũ", "Mô tả cũ", LocalDate.of(2026, 11, 25), ASSIGNEE_ID, LEADER_ID,
 				createdAt);
@@ -154,7 +158,7 @@ class TaskServiceTests {
 	void updateTaskAsMemberChecksExistenceWithoutRowLockAndPreserves404Before403() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 		UpdateTaskRequest patchRequest = new UpdateTaskRequest(true, "Tiêu đề thử", false, null, false, null);
 
 		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
@@ -189,7 +193,7 @@ class TaskServiceTests {
 	void createTaskSelfAssignQueriesSingleUserIdWithoutDuplicateSetError() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		given(this.groupAccessService.requireRole(GROUP_ID, LEADER_ID, GroupRole.LEADER))
 			.willReturn(new GroupMembership(GROUP_ID, LEADER_ID, GroupRole.LEADER));
@@ -215,7 +219,7 @@ class TaskServiceTests {
 	void listTasksBatchLoadsUsersOnceAndSkipsUserQueryWhenPageIsEmpty() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		Task first = new Task(GROUP_ID, "Nhiệm vụ 1", null, LocalDate.of(2026, 12, 1), ASSIGNEE_ID, LEADER_ID,
 				VN_AFTER_MIDNIGHT_INSTANT);
@@ -252,7 +256,7 @@ class TaskServiceTests {
 	void listTasksHandlesHugePageOffsetOverflowWithoutCallingFindAll() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
 			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
@@ -275,7 +279,7 @@ class TaskServiceTests {
 	void updateTaskStatusAsNonAssigneeMemberChecksExistenceWithoutRowLockAndPreserves404Before403() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 
 		given(this.groupAccessService.requireMember(GROUP_ID, ASSIGNEE_ID))
 			.willReturn(new GroupMembership(GROUP_ID, ASSIGNEE_ID, GroupRole.MEMBER));
@@ -307,7 +311,7 @@ class TaskServiceTests {
 	void updateTaskStatusReChecksAssigneeUnderRowLockWhenReassignedConcurrently() {
 		Clock fixedClock = Clock.fixed(VN_AFTER_MIDNIGHT_INSTANT, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 		Task reassignedTask = new Task(GROUP_ID, "Nhiệm vụ vừa đổi người", null, LocalDate.of(2026, 11, 30), LEADER_ID,
 				LEADER_ID, VN_AFTER_MIDNIGHT_INSTANT);
 		ReflectionTestUtils.setField(reassignedTask, "id", TASK_ID);
@@ -331,7 +335,7 @@ class TaskServiceTests {
 		Instant initialAt = Instant.parse("2026-11-30T08:00:00Z");
 		Clock fixedClock = Clock.fixed(initialAt, VIETNAM_ZONE);
 		TaskService service = new TaskService(this.taskRepository, this.groupAccessService, this.userRepository,
-				fixedClock);
+				fixedClock, this.events);
 		Task task = new Task(GROUP_ID, "Cập nhật tiến độ", null, LocalDate.of(2026, 11, 30), ASSIGNEE_ID, LEADER_ID,
 				initialAt);
 		ReflectionTestUtils.setField(task, "id", TASK_ID);
