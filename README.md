@@ -81,7 +81,7 @@ Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi đ�
 Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các API đã merge mà không cần chạy backend trên máy mình. Đây là môi trường test trong lúc phát triển, chưa phải bản thử nghiệm cho người dùng theo PA01 mục 4.5.
 
 - **Địa chỉ:** https://teamsync-backend-test.onrender.com. Kiểm tra: mở `/api/health`, thấy `{"status":"UP"}`. WebSocket/STOMP: `wss://teamsync-backend-test.onrender.com/ws`.
-- **Frontend chạy trên máy gọi server test:** trong `.env.local` của repo frontend đặt `NEXT_PUBLIC_API_URL=https://teamsync-backend-test.onrender.com`, rồi mở frontend ở đúng `http://localhost:3000`. Server chỉ cho phép origin này, nên mở bằng `http://127.0.0.1:3000` sẽ bị chặn CORS.
+- **Frontend chạy trên máy gọi server test:** trong `.env.local` của repo frontend đặt `NEXT_PUBLIC_API_URL=https://teamsync-backend-test.onrender.com`, rồi tắt và chạy lại `pnpm dev`, vì Next.js chỉ đọc biến `NEXT_PUBLIC_*` lúc khởi động. Mở frontend ở đúng `http://localhost:3000`. Server chỉ cho phép origin này, nên mở bằng `http://127.0.0.1:3000` sẽ bị chặn CORS. Tài khoản và token của backend trên máy không dùng được ở server test: đăng ký tài khoản mới trên server test rồi đăng nhập lại.
 - **Hạ tầng:** backend trên Render (gói Free, Web Service build từ `Dockerfile`, region Singapore); CSDL PostgreSQL 17 trên Neon (gói Free, region Singapore); tệp lưu ở bucket R2 riêng `teamsync-test`, không dùng chung bucket với máy dev.
 - **Người quản lý tài khoản Render, Neon và Cloudflare R2:** Đặng Sang (GitHub `sangcotdo2407`). Cần đổi biến môi trường, xem log hay xóa làm lại CSDL thì báo người này.
 
@@ -89,7 +89,7 @@ Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các 
 
 - Server **chỉ deploy code đã merge vào `main`**: Render tự deploy sau mỗi lần merge, khi CI của commit đó xanh. Code của issue đang làm thì chạy trên máy mình như mục "Chạy dự án". Lý do: nếu deploy một nhánh có migration rồi lúc review sửa file migration đó, Flyway báo lệch checksum và backend trên server không khởi động được nữa.
 - Server chạy đúng **1 instance**, vì simple broker STOMP nằm trong bộ nhớ: nhiều instance thì tin nhắn realtime không tới đủ người.
-- Backend **ngủ sau 15 phút** không có request. Request đầu tiên sau đó phải chờ khoảng 2–3 phút để server khởi động lại, vì gói Free chỉ có 0,1 CPU. Trong lúc ngủ, bộ định thời nhắc deadline (#26) cũng không chạy. Neon tự ngủ sau 5 phút không dùng, lần kết nối đầu chậm thêm một chút.
+- Backend **ngủ sau 15 phút** không có request. Request đầu tiên sau đó phải chờ khoảng 2–3 phút để server khởi động lại, vì gói Free chỉ có 0,1 CPU. Gặp `502` thì chờ vài giây rồi gọi lại `/api/health` tới khi thấy `{"status":"UP"}`; quá 3 phút vẫn lỗi thì báo người quản lý. Trong lúc ngủ, bộ định thời nhắc deadline (#26) cũng không chạy. Neon tự ngủ sau 5 phút không dùng, lần kết nối đầu chậm thêm một chút.
 - CSDL test **có thể bị xóa làm lại bất cứ lúc nào**. Chỉ nhập dữ liệu giả, không nhập thông tin cá nhân thật; email dùng dạng `ten@example.com`.
 - Khóa và mật khẩu chỉ nằm trong mục Environment của service trên Render; không gửi qua chat nhóm, không ghi vào issue hay PR.
 
