@@ -81,7 +81,7 @@ Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi đ�
 Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các API đã merge mà không cần chạy backend trên máy mình. Đây là môi trường test trong lúc phát triển, chưa phải bản thử nghiệm cho người dùng theo PA01 mục 4.5.
 
 - **Địa chỉ:** https://teamsync-backend-test.onrender.com. Kiểm tra: mở `/api/health`, thấy `{"status":"UP"}`. WebSocket/STOMP: `wss://teamsync-backend-test.onrender.com/ws`.
-- **Frontend chạy trên máy gọi server test:** trong `.env.local` của repo frontend đặt `NEXT_PUBLIC_API_URL=https://teamsync-backend-test.onrender.com`, rồi tắt và chạy lại `pnpm dev`, vì Next.js chỉ đọc biến `NEXT_PUBLIC_*` lúc khởi động. Mở frontend ở đúng `http://localhost:3000`. Server chỉ cho phép origin này, nên mở bằng `http://127.0.0.1:3000` sẽ bị chặn CORS. Tài khoản và token của backend trên máy không dùng được ở server test: đăng ký tài khoản mới trên server test rồi đăng nhập lại.
+- **Frontend chạy trên máy gọi server test:** trong `.env.local` của repo frontend đặt `NEXT_PUBLIC_API_URL=https://teamsync-backend-test.onrender.com`, rồi tắt và chạy lại `pnpm dev`, vì Next.js chỉ đọc biến `NEXT_PUBLIC_*` lúc khởi động. Mở frontend ở đúng `http://localhost:3000`, vì server chỉ cho phép origin này và origin của bản frontend trên Vercel; mở bằng `http://127.0.0.1:3000` sẽ bị chặn CORS. Tài khoản và token của backend trên máy không dùng được ở server test: đăng ký tài khoản mới trên server test rồi đăng nhập lại.
 - **Hạ tầng:** backend trên Render (gói Free, Web Service build từ `Dockerfile`, region Singapore); CSDL PostgreSQL 17 trên Neon (gói Free, region Singapore); tệp lưu ở bucket R2 riêng `teamsync-test`, không dùng chung bucket với máy dev.
 - **Người quản lý tài khoản Render, Neon và Cloudflare R2:** Đặng Sang (GitHub `sangcotdo2407`). Cần đổi biến môi trường, xem log hay xóa làm lại CSDL thì báo người này.
 
@@ -98,7 +98,7 @@ Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các 
 Đặt theo bảng ở mục "Biến môi trường và file `.env`", với giá trị riêng của server test:
 
 - **Bắt buộc:** `DB_URL` dạng `jdbc:postgresql://<host Neon>/neondb?sslmode=require` (host không có `-pooler`, tài khoản và mật khẩu không nhúng vào URL), `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (khóa riêng, khác khóa ở máy dev), bốn biến `R2_*` (bucket `teamsync-test`, token chỉ có quyền trên bucket này), `AI_API_KEY`, `AI_MODEL`.
-- `CORS_ALLOWED_ORIGINS=http://localhost:3000`. Có thêm origin frontend test thì nối vào, cách nhau bằng dấu phẩy, không dùng `*`.
+- `CORS_ALLOWED_ORIGINS` gồm `http://localhost:3000` (frontend chạy trên máy) và `https://teamsync-gamma-nine.vercel.app` (bản frontend trên Vercel, [teamsync-frontend#68](https://github.com/TeamSync-se/teamsync-frontend/issues/68)), cách nhau bằng dấu phẩy. Thêm origin khác thì nối vào; origin không có `/` ở cuối, không dùng `*`.
 - `PORT=8080`: Render chuyển request vào cổng ghi trong biến `PORT`, phải khớp cổng 8080 của backend.
 - **Biến tùy chọn** (`AI_BASE_URL`, `AI_TIMEOUT`, `NOTIFICATIONS_DEADLINE_SCAN_DELAY`, `MAIL_*`): không tạo. Cần đổi thì đặt giá trị hợp lệ, không để chuỗi rỗng.
 
