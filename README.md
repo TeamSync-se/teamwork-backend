@@ -54,6 +54,8 @@ Nhà cung cấp và model AI nhóm chọn được ghi tại `.env.example` (`AI
 4. Backend chạy ở http://localhost:8080. Flyway tự tạo bảng khi khởi động.
 5. Kiểm tra: mở http://localhost:8080/api/health, thấy `{"status":"UP"}` là backend đã chạy.
 
+`mvnw` tự chạy backend và test với múi giờ UTC. Chạy từ IDE (không qua `mvnw`) thì thêm `-Duser.timezone=UTC` vào VM options; thiếu cờ này, Windows đặt giờ Việt Nam sẽ báo lỗi `invalid value for parameter "TimeZone": "Asia/Saigon"` khi kết nối CSDL (#88).
+
 Mặc định backend chỉ cho trang ở `http://localhost:3000` gọi API từ trình duyệt (CORS). Frontend chạy ở địa chỉ khác thì đặt biến môi trường `CORS_ALLOWED_ORIGINS` trước khi chạy backend, nhiều địa chỉ cách nhau bằng dấu phẩy, ví dụ `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001`.
 
 ### Chạy trọn gói bằng Docker Compose
