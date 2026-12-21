@@ -31,6 +31,9 @@
 		<!-- Múi giờ UTC cho JVM chạy test (surefire đọc thuộc tính argLine), giống CI và máy chủ. Windows đặt giờ
 		     Việt Nam cho JVM tên cũ Asia/Saigon mà PostgreSQL 17 không nhận, nên không kết nối được CSDL (#88). -->
 		<argLine>-Duser.timezone=UTC</argLine>
+		<!-- Cờ JVM thêm khi chạy ./mvnw spring-boot:run -Dspring-boot.run.jvmArguments="...", được nối sau
+		     -Duser.timezone=UTC ở cấu hình spring-boot-maven-plugin. Mặc định để trống. -->
+		<spring-boot.run.jvmArguments></spring-boot.run.jvmArguments>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -131,8 +134,9 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 				<configuration>
-					<!-- Cùng lý do với argLine ở trên, cho ./mvnw spring-boot:run (#88). -->
-					<jvmArguments>-Duser.timezone=UTC</jvmArguments>
+					<!-- Cùng lý do với argLine ở trên, cho ./mvnw spring-boot:run (#88). Cờ truyền qua
+					     spring-boot.run.jvmArguments được nối vào sau, không bị bỏ qua. -->
+					<jvmArguments>-Duser.timezone=UTC ${spring-boot.run.jvmArguments}</jvmArguments>
 				</configuration>
 			</plugin>
 		</plugins>
