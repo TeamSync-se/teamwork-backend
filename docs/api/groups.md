@@ -1,7 +1,7 @@
 # Hợp đồng API: nhóm làm việc
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue:** #11 Tạo nhóm và xem danh sách nhóm đã tham gia, #13 Mời thành viên, chấp nhận hoặc từ chối lời mời, #14 Xem danh sách và loại bỏ thành viên, #15 Sửa thông tin nhóm và đổi vai trò. **Use Case:** UC03, UC04 (bước 2 đến 5, kịch bản 3a, 3b, 3c), UC05. **Màn hình prototype:** 2.1 Danh sách nhóm của tôi, 2.2 Modal tạo nhóm mới, 2.3 Lời mời tham gia nhóm, 2.4 Mời tham gia nhóm, 2.5 Tổng quan nhóm, 2.6 Cài đặt và quản lý nhóm, 2.7 Danh sách thành viên nhóm.
+> **Issue:** #11 Tạo nhóm và xem danh sách nhóm đã tham gia, #13 Mời thành viên, chấp nhận hoặc từ chối lời mời, #14 Xem danh sách và loại bỏ thành viên, #15 Sửa thông tin nhóm và đổi vai trò, #35 Lời mời có thời hạn và thu hồi lời mời. **Use Case:** UC03, UC04 (bước 2 đến 5, kịch bản 3a, 3b, 3c), UC05 (kể cả kịch bản 2a). **Màn hình prototype:** 2.1 Danh sách nhóm của tôi, 2.2 Modal tạo nhóm mới, 2.3 Lời mời tham gia nhóm, 2.4 Mời tham gia nhóm, 2.5 Tổng quan nhóm, 2.6 Cài đặt và quản lý nhóm, 2.7 Danh sách thành viên nhóm.
 > Các quy ước chung (định dạng lỗi, cách gửi token, quyền theo nhóm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Cần đăng nhập |
@@ -17,8 +17,12 @@
 | `POST /api/invitations/{invitationId}/decline` | Từ chối lời mời | Có |
 | `PATCH /api/groups/{groupId}` | Trưởng nhóm sửa tên, mô tả nhóm | Có |
 | `PATCH /api/groups/{groupId}/members/{userId}` | Trưởng nhóm đổi vai trò thành viên (chuyển quyền Trưởng nhóm) | Có |
+| `GET /api/groups/{groupId}/invitations` | Trưởng nhóm xem các lời mời đang chờ của nhóm | Có |
+| `POST /api/groups/{groupId}/invitations/{invitationId}/revoke` | Trưởng nhóm thu hồi một lời mời đang chờ | Có |
 
-Gửi email lời mời (#34), hạn và thu hồi lời mời (#35) thuộc các issue sau và sẽ được thêm vào file này.
+Gửi email lời mời (#34) thuộc issue sau và sẽ được thêm vào file này.
+
+**Hạn xác nhận (#35):** mỗi lời mời hết hạn sau một khoảng thời gian tính từ lúc gửi, do backend cấu hình (biến `INVITATION_TTL`, mặc định 7 ngày). Đúng thời điểm `expiresAt` là đã hết hạn. Lời mời hết hạn không còn trong các danh sách lời mời, và không chấp nhận, từ chối hay thu hồi được nữa (mã `INVITATION_EXPIRED`). Trưởng nhóm muốn mời lại thì gửi lời mời mới.
 
 ## 1. Dữ liệu một nhóm
 
@@ -244,7 +248,8 @@ Người được mời luôn vào nhóm với vai trò `MEMBER`. Đổi vai tr�
   "groupId": 1,
   "inviteeEmail": "nam.tran@example.com",
   "status": "PENDING",
-  "sentAt": "2026-12-06T07:32:00Z"
+  "sentAt": "2026-12-06T07:32:00Z",
+  "expiresAt": "2026-12-13T07:32:00Z"
 }
 ```
 
@@ -255,6 +260,7 @@ Người được mời luôn vào nhóm với vai trò `MEMBER`. Đổi vai tr�
 | `inviteeEmail` | chuỗi | Email người được mời, đã đổi về chữ thường |
 | `status` | `"PENDING"` | Lời mời mới luôn ở trạng thái đang chờ |
 | `sentAt` | chuỗi thời điểm UTC | Thời điểm gửi lời mời |
+| `expiresAt` | chuỗi thời điểm UTC | Hạn xác nhận: từ thời điểm này lời mời hết hạn (#35) |
 
 Response không có họ tên người được mời, để API này không dùng được để tra họ tên của chủ một email.
 
@@ -272,7 +278,7 @@ Thứ tự kiểm tra: dữ liệu gửi lên (`400`), người gọi có thuộ
 | 409 | `ALREADY_MEMBER` | Người được mời đã là thành viên của nhóm, kể cả Trưởng nhóm tự mời mình | `detail` dưới ô "Địa chỉ Email" |
 | 409 | `INVITATION_ALREADY_PENDING` | Người được mời đang có một lời mời chờ xác nhận trong nhóm này | `detail` dưới ô "Địa chỉ Email" |
 
-Người đã từ chối lời mời, hoặc đã bị loại khỏi nhóm, được mời lại bình thường.
+Người đã từ chối lời mời, có lời mời đã hết hạn hoặc đã bị thu hồi, hoặc đã bị loại khỏi nhóm, được mời lại bình thường.
 
 Ví dụ lỗi `400` khi email chưa đăng ký tài khoản:
 
@@ -300,7 +306,7 @@ Gửi kèm header `Authorization: Bearer <accessToken>`, không có body.
 Trả **mảng** các lời mời **đang chờ** gửi tới email tài khoản của người gọi (danh sách ngắn, không phân trang, theo mục 7 của [conventions.md](conventions.md)).
 
 - Lời mời mới nhất đứng đầu.
-- Lời mời đã chấp nhận hoặc đã từ chối không có trong danh sách.
+- Lời mời đã chấp nhận, đã từ chối, đã bị thu hồi hoặc đã hết hạn không có trong danh sách.
 - Không có lời mời nào thì trả mảng rỗng `[]`, không phải lỗi.
 
 ```json
@@ -316,7 +322,8 @@ Trả **mảng** các lời mời **đang chờ** gửi tới email tài khoản
       "id": 4,
       "fullName": "Trần Hoàng Nam"
     },
-    "sentAt": "2026-12-06T07:32:00Z"
+    "sentAt": "2026-12-06T07:32:00Z",
+    "expiresAt": "2026-12-13T07:32:00Z"
   }
 ]
 ```
@@ -327,8 +334,9 @@ Trả **mảng** các lời mời **đang chờ** gửi tới email tài khoản
 | `group` | `{ id: number, name: string, description: string \| null }` | Nhóm được mời vào; `description` là `null` khi nhóm không có mô tả |
 | `inviter` | `{ id: number, fullName: string }` | Người gửi lời mời, là Trưởng nhóm tại thời điểm gửi |
 | `sentAt` | chuỗi thời điểm UTC | Thời điểm gửi lời mời |
+| `expiresAt` | chuỗi thời điểm UTC | Hạn xác nhận (#35). Frontend tính thời gian còn lại để hiện "Hạn xác nhận: 3 ngày" trên màn 2.3 |
 
-Hạn xác nhận ("Hạn xác nhận: 3 ngày" trên màn 2.3) chưa có; thuộc #35.
+`inviter` vẫn là người đã gửi lời mời, kể cả khi người đó không còn là Trưởng nhóm hay đã rời nhóm: lời mời vẫn còn hiệu lực.
 
 ### Lỗi
 
@@ -348,14 +356,15 @@ Trả nhóm theo dạng ở mục 1, với `myRole` là `"MEMBER"`, để fronte
 
 ### Lỗi
 
-Thứ tự kiểm tra: lời mời có phải của người gọi không (`404`), rồi lời mời còn đang chờ không (`409`).
+Thứ tự kiểm tra: lời mời có phải của người gọi không (`404`), lời mời còn đang chờ không (`409` `INVITATION_NOT_PENDING`), rồi lời mời còn hạn không (`409` `INVITATION_EXPIRED`).
 
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
 | 400 | `BAD_REQUEST` | `invitationId` không phải số | Thông báo lỗi chung |
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai, hết hạn, hoặc tài khoản không còn tồn tại | Chuyển về trang Đăng nhập |
 | 404 | `NOT_FOUND` | Lời mời không tồn tại, **hoặc** không gửi tới email của người gọi (UC05 kịch bản 2a) (`detail`: "Không tìm thấy lời mời") | `detail`, rồi tải lại danh sách lời mời |
-| 409 | `INVITATION_NOT_PENDING` | Lời mời đã được chấp nhận hoặc từ chối trước đó | `detail`, rồi tải lại danh sách lời mời |
+| 409 | `INVITATION_NOT_PENDING` | Lời mời đã được chấp nhận, từ chối hoặc đã bị Trưởng nhóm thu hồi (UC05 kịch bản 2a) | `detail`, rồi tải lại danh sách lời mời |
+| 409 | `INVITATION_EXPIRED` | Lời mời đã hết hạn (UC05 kịch bản 2a). Backend chuyển lời mời sang `EXPIRED`; gọi lại thì nhận `INVITATION_NOT_PENDING` | `detail`, rồi tải lại danh sách lời mời |
 | 409 | `ALREADY_MEMBER` | Người gọi đã là thành viên của nhóm. Luồng bình thường không xảy ra, vì không mời được người đã là thành viên | `detail`, rồi tải lại danh sách lời mời |
 
 Người không phải người được mời nhận đúng response như khi lời mời không tồn tại, nên không dò được lời mời nào có tồn tại. Bấm "Tham gia nhóm" hai lần liên tiếp thì lần sau nhận `409` `INVITATION_NOT_PENDING`, và người gọi chỉ có một tư cách thành viên trong nhóm.
@@ -466,7 +475,8 @@ Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người g
 | `CANNOT_REMOVE_LEADER` | 409 | Không loại bỏ được người có vai trò Trưởng nhóm (mục 6) |
 | `ALREADY_MEMBER` | 409 | Người được mời, hoặc người chấp nhận lời mời, đã là thành viên của nhóm (mục 7, 9) |
 | `INVITATION_ALREADY_PENDING` | 409 | Email này đang có một lời mời chờ xác nhận trong nhóm (mục 7) |
-| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ, nên không chấp nhận hay từ chối được nữa (mục 9, 10) |
+| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ (đã chấp nhận, từ chối, thu hồi hoặc đã được đánh dấu hết hạn), nên không chấp nhận, từ chối hay thu hồi được nữa (mục 9, 10, 16) |
+| `INVITATION_EXPIRED` | 409 | Lời mời đã hết hạn xác nhận (mục 9, 10, 16) |
 | `CANNOT_DEMOTE_LEADER` | 409 | Không hạ được vai trò của Trưởng nhóm; phải chuyển quyền cho thành viên khác (mục 12) |
 
 ## 14. Luồng sử dụng phía frontend
@@ -495,13 +505,84 @@ Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người g
    - Dòng "Lời mời sẽ được gửi đến email này" trên modal chỉ đúng khi có #34. Hiện tại người được mời thấy lời mời khi đăng nhập vào ứng dụng.
    - Nút "Hủy" chỉ đóng modal, không gọi API.
 6. **Lời mời tham gia (màn hình 2.3):** gọi `GET /api/invitations`.
-   - Mỗi phần tử là một thẻ lời mời: tên nhóm `group.name`, "Mô tả mục tiêu" là `group.description` (ẩn khi `null`), "Người gửi lời mời" là `inviter.fullName`, "Ngày gửi lời mời" là `sentAt` đổi sang giờ Việt Nam.
+   - Mỗi phần tử là một thẻ lời mời: tên nhóm `group.name`, "Mô tả mục tiêu" là `group.description` (ẩn khi `null`), "Người gửi lời mời" là `inviter.fullName`, "Ngày gửi lời mời" là `sentAt` đổi sang giờ Việt Nam, "Hạn xác nhận" là thời gian còn lại tới `expiresAt`.
    - Mảng rỗng: hiện trạng thái trống.
    - "Tham gia nhóm": gọi `POST /api/invitations/{id}/accept`. `200`: mở trang tổng quan nhóm theo `id` trong response (UC05 bước 5).
    - "Từ chối": gọi `POST /api/invitations/{id}/decline`. `204`: bỏ thẻ đó khỏi danh sách.
-   - `404` hoặc `409`: hiện `detail`, rồi gọi lại `GET /api/invitations`.
+   - `404` hoặc `409` (kể cả `INVITATION_EXPIRED`): hiện `detail`, rồi gọi lại `GET /api/invitations`.
 7. **Cài đặt và quản lý nhóm (màn hình 2.6):** chỉ dẫn vào trang này khi `myRole` là `"LEADER"`; backend vẫn tự kiểm tra quyền ở từng API. Gọi `GET /api/groups/{groupId}` để điền form "Thông tin nhóm", và `GET /api/groups/{groupId}/members` cho bảng "Vai trò và quyền thành viên".
    - "Lưu thay đổi": gọi `PATCH /api/groups/{groupId}` với `name` và `description`. `200`: cập nhật tên nhóm ở thanh tiêu đề và thanh bên theo dữ liệu trả về. `400 VALIDATION_ERROR`: hiện lỗi dưới ô theo `errors[].field`, giữ nguyên dữ liệu đã nhập.
    - Ô chọn vai trò chỉ có ở các dòng `MEMBER`. Chọn "Trưởng nhóm" thì hỏi xác nhận, vì người dùng sẽ mất quyền Trưởng nhóm, rồi gọi `PATCH /api/groups/{groupId}/members/{userId}` với `{"role": "LEADER"}`. `200`: người dùng giờ là thành viên thường, nên chuyển về trang Tổng quan nhóm (màn 2.5). Hủy xác nhận thì đặt lại ô chọn, không gọi API.
    - Dòng Trưởng nhóm hiện "Không thể tự hạ quyền", không có ô chọn vai trò. Nút "Loại bỏ" ở các dòng `MEMBER` gọi API ở mục 6, như bước 4.
    - "Tổng số: N thành viên" lấy từ `memberCount`. Ô "Mã nhóm" trên prototype không có trong API.
+8. **Lời mời đang chờ của nhóm (#35):** prototype chưa có màn hình riêng; gợi ý đặt một bảng "Lời mời đang chờ" trên màn 2.6 hoặc 2.7, chỉ hiện khi `myRole` là `"LEADER"`. Gọi `GET /api/groups/{groupId}/invitations`.
+   - Mỗi phần tử là một dòng: `inviteeEmail`, "Người mời" là `inviter.fullName`, ngày gửi `sentAt`, thời gian còn lại tới `expiresAt`, nút "Thu hồi".
+   - Bấm "Thu hồi": hỏi xác nhận, rồi gọi `POST /api/groups/{groupId}/invitations/{id}/revoke`. `204`: bỏ dòng đó khỏi bảng. `404` hoặc `409`: hiện `detail` và gọi lại `GET .../invitations`.
+   - Sau khi gửi lời mời mới (bước 5), gọi lại `GET .../invitations` để bảng có lời mời vừa gửi.
+
+## 15. Lời mời đang chờ của nhóm: `GET /api/groups/{groupId}/invitations`
+
+Chỉ **Trưởng nhóm** được gọi (#35). Gửi kèm header `Authorization: Bearer <accessToken>`, không có body.
+
+### Thành công: `200 OK`
+
+Trả **mảng** các lời mời **đang chờ và còn hạn** của nhóm (danh sách ngắn, không phân trang), lời mời mới nhất đứng đầu. Có cả lời mời do Trưởng nhóm trước, hoặc do người đã rời nhóm, gửi. Lời mời đã hết hạn được backend chuyển sang `EXPIRED` và không có trong danh sách. Không có lời mời nào thì trả mảng rỗng `[]`.
+
+```json
+[
+  {
+    "id": 12,
+    "inviteeEmail": "nam.tran@example.com",
+    "role": "MEMBER",
+    "inviter": {
+      "id": 4,
+      "fullName": "Trần Hoàng Nam"
+    },
+    "sentAt": "2026-12-06T07:32:00Z",
+    "expiresAt": "2026-12-13T07:32:00Z"
+  }
+]
+```
+
+| Trường | Kiểu | Ý nghĩa |
+|---|---|---|
+| `id` | số | Id lời mời, dùng để thu hồi (mục 16) |
+| `inviteeEmail` | chuỗi | Email người được mời |
+| `role` | `"MEMBER"` | Vai trò được cấp khi người được mời chấp nhận |
+| `inviter` | `{ id: number, fullName: string }` | Người đã gửi lời mời |
+| `sentAt` | chuỗi thời điểm UTC | Thời điểm gửi lời mời |
+| `expiresAt` | chuỗi thời điểm UTC | Hạn xác nhận |
+
+### Lỗi
+
+Thứ tự kiểm tra: người gọi có thuộc nhóm không (`404`), rồi có phải Trưởng nhóm không (`403`).
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `BAD_REQUEST` | `groupId` không phải số | Thông báo lỗi chung |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 403 | `FORBIDDEN` | Người gọi thuộc nhóm nhưng không phải Trưởng nhóm | `detail` |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại, **hoặc** người gọi không thuộc nhóm (`detail`: "Không tìm thấy nhóm") | Trang "Không tìm thấy nhóm" |
+
+## 16. Thu hồi lời mời: `POST /api/groups/{groupId}/invitations/{invitationId}/revoke`
+
+Chỉ **Trưởng nhóm** được gọi (#35, UC05 kịch bản 2a). Gửi kèm header `Authorization: Bearer <accessToken>`, không có body. Trưởng nhóm thu hồi được mọi lời mời đang chờ của nhóm, kể cả lời mời do người khác gửi.
+
+### Thành công: `204 No Content`
+
+Không có body. Lời mời chuyển sang `REVOKED`: người được mời không còn thấy lời mời ở mục 8, chấp nhận hay từ chối thì nhận `409` `INVITATION_NOT_PENDING`. Trưởng nhóm vẫn mời lại email này được.
+
+Thu hồi và chấp nhận cùng một lời mời gần như cùng lúc thì chỉ một thao tác thành công; không có trường hợp lời mời đã thu hồi mà người được mời vẫn vào nhóm.
+
+### Lỗi
+
+Thứ tự kiểm tra: người gọi có thuộc nhóm không (`404` nhóm), có phải Trưởng nhóm không (`403`), lời mời có thuộc nhóm không (`404` lời mời), rồi trạng thái lời mời (`409`).
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `BAD_REQUEST` | `groupId` hoặc `invitationId` không phải số | Thông báo lỗi chung |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 403 | `FORBIDDEN` | Người gọi thuộc nhóm nhưng không phải Trưởng nhóm | `detail` |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm (`detail`: "Không tìm thấy nhóm"); lời mời không tồn tại hoặc thuộc nhóm khác (`detail`: "Không tìm thấy lời mời") | `detail`, rồi tải lại danh sách ở mục 15 |
+| 409 | `INVITATION_NOT_PENDING` | Lời mời đã được chấp nhận, từ chối hoặc thu hồi | `detail`, rồi tải lại danh sách ở mục 15 |
+| 409 | `INVITATION_EXPIRED` | Lời mời đã hết hạn; backend chuyển lời mời sang `EXPIRED` | `detail`, rồi tải lại danh sách ở mục 15 |
