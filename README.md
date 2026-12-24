@@ -36,6 +36,7 @@ Lưu ý khi viết `.env`:
 | `AI_API_KEY`, `AI_MODEL` | **Có** | Dịch vụ AI tóm tắt (Google AI Studio) |
 | `AI_BASE_URL`, `AI_TIMEOUT` | Không, mặc định `https://generativelanguage.googleapis.com` và `30s` | Địa chỉ Gemini API và thời gian chờ tối đa mỗi lần gọi AI |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
+| `DEMO_SEED_ENABLED`, `DEMO_PASSWORD` | Không, mặc định tắt. `DEMO_PASSWORD` chỉ bắt buộc khi seed được bật | Tạo dữ liệu mẫu, xem [docs/du-lieu-mau.md](docs/du-lieu-mau.md) |
 
 Biến bắt buộc mà thiếu, hoặc biến có giá trị sai, thì backend dừng ngay khi khởi động và ghi tên biến vào log; thông báo lỗi không chứa giá trị của khóa.
 
@@ -72,6 +73,12 @@ Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi đ�
 
 - Kiểm tra: mở http://localhost:8080/api/health (hoặc `curl http://localhost:8080/api/health`), thấy `{"status":"UP"}` là cả PostgreSQL và backend đã chạy.
 - Dừng các container: `docker compose --profile backend down` (không thêm `-v` để giữ dữ liệu CSDL).
+
+## Dữ liệu mẫu cho demo
+
+Muốn có sẵn tài khoản, nhóm, tin nhắn, nhiệm vụ và cuộc họp để demo hoặc thử frontend, làm theo [docs/du-lieu-mau.md](docs/du-lieu-mau.md). Dữ liệu mẫu chỉ được tạo khi bật profile `demo` và đặt `DEMO_SEED_ENABLED=true`, trên CSDL demo riêng.
+
+Môi trường triển khai thật phải chạy với profile `prod` (`SPRING_PROFILES_ACTIVE=prod`): profile này luôn chặn dữ liệu mẫu.
 
 ## Chạy test
 - Lệnh: `.\mvnw test` (Windows) hoặc `./mvnw test`.
