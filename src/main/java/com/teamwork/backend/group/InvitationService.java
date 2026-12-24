@@ -16,6 +16,7 @@ import com.teamwork.backend.group.dto.SentInvitationResponse;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,20 +49,23 @@ public class InvitationService {
 
 	private final Clock clock;
 
+	private final ApplicationEventPublisher events;
+
 	public InvitationService(InvitationRepository invitationRepository, GroupMemberRepository groupMemberRepository,
 			WorkGroupRepository workGroupRepository, UserRepository userRepository,
-			GroupAccessService groupAccessService, Clock clock) {
+			GroupAccessService groupAccessService, Clock clock, ApplicationEventPublisher events) {
 		this.invitationRepository = invitationRepository;
 		this.groupMemberRepository = groupMemberRepository;
 		this.workGroupRepository = workGroupRepository;
 		this.userRepository = userRepository;
 		this.groupAccessService = groupAccessService;
 		this.clock = clock;
+		this.events = events;
 	}
 
 	/**
 	 * Trưởng nhóm mời một người đã có tài khoản vào nhóm (UC04 bước 3 đến 5). Lời mời luôn cho vai trò
-	 * {@code MEMBER}.
+	 * {@code MEMBER}. Email mời được gửi sau khi giao dịch commit ({@link InvitationEmailListener}).
 	 *
 	 * @throws BusinessException với mã {@code NOT_FOUND} khi nhóm không tồn tại hoặc người gọi không thuộc nhóm; với
 	 * mã {@code FORBIDDEN} khi người gọi không phải Trưởng nhóm; với mã {@link GroupErrorCode#ALREADY_MEMBER} hoặc
@@ -99,6 +103,7 @@ public class InvitationService {
 			throw new BusinessException(GroupErrorCode.INVITATION_ALREADY_PENDING,
 					GroupErrorCode.INVITATION_ALREADY_PENDING.defaultMessage(), ex);
 		}
+		this.events.publishEvent(new InvitationCreatedEvent(invitation.getId(), invitee.getId()));
 		return SentInvitationResponse.from(invitation);
 	}
 
