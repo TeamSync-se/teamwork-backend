@@ -356,7 +356,7 @@ Trả nhóm theo dạng ở mục 1, với `myRole` là `"MEMBER"`, để fronte
 
 ### Lỗi
 
-Thứ tự kiểm tra: lời mời có phải của người gọi không (`404`), lời mời còn đang chờ không (`409` `INVITATION_NOT_PENDING`), rồi lời mời còn hạn không (`409` `INVITATION_EXPIRED`).
+Thứ tự kiểm tra: lời mời có phải của người gọi không (`404`), rồi trạng thái lời mời: đã hết hạn (`409` `INVITATION_EXPIRED`), hoặc đã chấp nhận, từ chối, thu hồi (`409` `INVITATION_NOT_PENDING`).
 
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
@@ -364,7 +364,7 @@ Thứ tự kiểm tra: lời mời có phải của người gọi không (`404`
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai, hết hạn, hoặc tài khoản không còn tồn tại | Chuyển về trang Đăng nhập |
 | 404 | `NOT_FOUND` | Lời mời không tồn tại, **hoặc** không gửi tới email của người gọi (UC05 kịch bản 2a) (`detail`: "Không tìm thấy lời mời") | `detail`, rồi tải lại danh sách lời mời |
 | 409 | `INVITATION_NOT_PENDING` | Lời mời đã được chấp nhận, từ chối hoặc đã bị Trưởng nhóm thu hồi (UC05 kịch bản 2a) | `detail`, rồi tải lại danh sách lời mời |
-| 409 | `INVITATION_EXPIRED` | Lời mời đã hết hạn (UC05 kịch bản 2a). Backend chuyển lời mời sang `EXPIRED`; gọi lại thì nhận `INVITATION_NOT_PENDING` | `detail`, rồi tải lại danh sách lời mời |
+| 409 | `INVITATION_EXPIRED` | Lời mời đã hết hạn (UC05 kịch bản 2a). Backend chuyển lời mời sang `EXPIRED`; gọi lại vẫn nhận mã này | `detail`, rồi tải lại danh sách lời mời |
 | 409 | `ALREADY_MEMBER` | Người gọi đã là thành viên của nhóm. Luồng bình thường không xảy ra, vì không mời được người đã là thành viên | `detail`, rồi tải lại danh sách lời mời |
 
 Người không phải người được mời nhận đúng response như khi lời mời không tồn tại, nên không dò được lời mời nào có tồn tại. Bấm "Tham gia nhóm" hai lần liên tiếp thì lần sau nhận `409` `INVITATION_NOT_PENDING`, và người gọi chỉ có một tư cách thành viên trong nhóm.
@@ -475,7 +475,7 @@ Thứ tự kiểm tra: token (`401`), dữ liệu gửi lên (`400`), người g
 | `CANNOT_REMOVE_LEADER` | 409 | Không loại bỏ được người có vai trò Trưởng nhóm (mục 6) |
 | `ALREADY_MEMBER` | 409 | Người được mời, hoặc người chấp nhận lời mời, đã là thành viên của nhóm (mục 7, 9) |
 | `INVITATION_ALREADY_PENDING` | 409 | Email này đang có một lời mời chờ xác nhận trong nhóm (mục 7) |
-| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ (đã chấp nhận, từ chối, thu hồi hoặc đã được đánh dấu hết hạn), nên không chấp nhận, từ chối hay thu hồi được nữa (mục 9, 10, 16) |
+| `INVITATION_NOT_PENDING` | 409 | Lời mời không còn ở trạng thái chờ (đã chấp nhận, từ chối hoặc thu hồi), nên không chấp nhận, từ chối hay thu hồi được nữa (mục 9, 10, 16) |
 | `INVITATION_EXPIRED` | 409 | Lời mời đã hết hạn xác nhận (mục 9, 10, 16) |
 | `CANNOT_DEMOTE_LEADER` | 409 | Không hạ được vai trò của Trưởng nhóm; phải chuyển quyền cho thành viên khác (mục 12) |
 

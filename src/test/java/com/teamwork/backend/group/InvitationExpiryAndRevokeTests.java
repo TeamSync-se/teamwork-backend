@@ -170,10 +170,39 @@ class InvitationExpiryAndRevokeTests {
 		assertThat(statusOf(invitationId)).isEqualTo("EXPIRED");
 		assertThat(this.groupMemberRepository.findRole(this.group.getId(), this.invitee.getId())).isEmpty();
 
-		// Lần sau lời mời đã ở trạng thái EXPIRED, không còn đang chờ
+		// Lần sau lời mời đã ở trạng thái EXPIRED trong CSDL, vẫn báo hết hạn
 		this.mockMvc.perform(respond(this.invitee, invitationId, action))
 			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("INVITATION_NOT_PENDING"));
+			.andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
+	}
+
+	/**
+	 * Lời mời đã được một API danh sách đổi sang EXPIRED (người được mời còn mở màn 2.3 trong lúc Trưởng nhóm xem danh
+	 * sách lời mời đang chờ): chấp nhận, từ chối hay thu hồi sau đó vẫn trả INVITATION_EXPIRED, không trả
+	 * INVITATION_NOT_PENDING.
+	 */
+	@Test
+	void invitationExpiredByListingStillReportsExpired() throws Exception {
+		long byGroupList = saveInvitation(this.group, this.leader, NOW.minus(TTL));
+		this.mockMvc.perform(listGroupInvitations(this.leader, this.group.getId())).andExpect(status().isOk());
+		assertThat(statusOf(byGroupList)).isEqualTo("EXPIRED");
+		this.mockMvc.perform(respond(this.invitee, byGroupList, "accept"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"))
+			.andExpect(jsonPath("$.detail").value("Lời mời đã hết hạn"));
+		assertThat(this.groupMemberRepository.findRole(this.group.getId(), this.invitee.getId())).isEmpty();
+
+		long byMyList = saveInvitation(this.otherGroup, this.otherLeader, NOW.minus(TTL));
+		this.mockMvc.perform(get(INVITATIONS_PATH).header(AUTHORIZATION, bearerTokenOf(this.invitee)))
+			.andExpect(status().isOk());
+		assertThat(statusOf(byMyList)).isEqualTo("EXPIRED");
+		this.mockMvc.perform(respond(this.invitee, byMyList, "decline"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
+		this.mockMvc.perform(revoke(this.otherLeader, this.otherGroup.getId(), byMyList))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
+		assertThat(statusOf(byMyList)).isEqualTo("EXPIRED");
 	}
 
 	/**
@@ -267,7 +296,7 @@ class InvitationExpiryAndRevokeTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "ACCEPTED", "DECLINED", "REVOKED", "EXPIRED" })
+	@ValueSource(strings = { "ACCEPTED", "DECLINED", "REVOKED" })
 	void revokingProcessedInvitationReturns409(String processedStatus) throws Exception {
 		long invitationId = saveInvitation(this.group, this.leader, NOW);
 		this.jdbcTemplate.update("UPDATE invitations SET status = ? WHERE id = ?", processedStatus, invitationId);

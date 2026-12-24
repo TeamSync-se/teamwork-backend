@@ -217,11 +217,16 @@ public class InvitationService {
 	}
 
 	/**
-	 * Bảo đảm lời mời đã khóa còn đang chờ và chưa hết hạn. Lời mời đã quá hạn được đổi sang {@code EXPIRED} trước
-	 * khi ném lỗi; hàm gọi phải khai báo {@code noRollbackFor = InvitationExpiredException.class} để thay đổi này được
-	 * lưu.
+	 * Bảo đảm lời mời đã khóa còn đang chờ và chưa hết hạn. Lời mời hết hạn luôn trả {@code INVITATION_EXPIRED}, dù
+	 * đã được đổi sang {@code EXPIRED} từ trước (ví dụ khi một API danh sách đọc tới) hay chưa;
+	 * {@code INVITATION_NOT_PENDING} chỉ dành cho lời mời đã chấp nhận, từ chối hoặc thu hồi. Lời mời quá hạn mà còn
+	 * {@code PENDING} được đổi sang {@code EXPIRED} trước khi ném lỗi; hàm gọi phải khai báo
+	 * {@code noRollbackFor = InvitationExpiredException.class} để thay đổi này được lưu.
 	 */
 	private void requireStillPending(Invitation invitation) {
+		if (invitation.getStatus() == InvitationStatus.EXPIRED) {
+			throw new InvitationExpiredException();
+		}
 		if (!invitation.isPending()) {
 			throw new BusinessException(GroupErrorCode.INVITATION_NOT_PENDING);
 		}
