@@ -2,6 +2,7 @@ package com.teamwork.backend.group.dto;
 
 import java.time.Instant;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.teamwork.backend.group.Invitation;
 import com.teamwork.backend.group.WorkGroup;
 import com.teamwork.backend.user.User;
@@ -21,7 +22,7 @@ public record ReceivedInvitationResponse(Long id, GroupSummary group, InviterSum
 	}
 
 	/** Nhóm được mời vào; {@code description} là {@code null} khi nhóm không có mô tả. */
-	public record GroupSummary(Long id, String name, String description) {
+	public record GroupSummary(Long id, String name, @Schema(types = { "string", "null" }) String description) {
 	}
 
 	/** Người gửi lời mời. */

@@ -7,6 +7,9 @@ import com.teamwork.backend.group.dto.CreateInvitationRequest;
 import com.teamwork.backend.group.dto.GroupResponse;
 import com.teamwork.backend.group.dto.ReceivedInvitationResponse;
 import com.teamwork.backend.group.dto.SentInvitationResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * API lời mời vào nhóm, theo mục 7 đến 10 của {@code docs/api/groups.md}. Cần đăng nhập.
  */
+@Tag(name = "Lời mời")
 @RestController
 public class InvitationController {
 
@@ -30,23 +34,46 @@ public class InvitationController {
 
 	@PostMapping("/api/groups/{groupId}/invitations")
 	@ResponseStatus(HttpStatus.CREATED)
+	@Operation(summary = "Mời người dùng vào nhóm",
+			description = "Chỉ Trưởng nhóm. Email người được mời phải thuộc một tài khoản đã đăng ký.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu groupId hoặc JSON sai; VALIDATION_ERROR nếu email không hợp lệ hoặc chưa đăng ký.")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN — người gọi không phải Trưởng nhóm.")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "409",
+			description = "ALREADY_MEMBER nếu đã là thành viên; INVITATION_ALREADY_PENDING nếu đã có lời mời đang chờ.")
 	public SentInvitationResponse invite(@CurrentUserId Long userId, @PathVariable Long groupId,
 			@Valid @RequestBody CreateInvitationRequest request) {
 		return this.invitationService.invite(groupId, userId, request);
 	}
 
 	@GetMapping("/api/invitations")
+	@Operation(summary = "Xem lời mời đang chờ của tôi")
+	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
+	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
 	public List<ReceivedInvitationResponse> myInvitations(@CurrentUserId Long userId) {
 		return this.invitationService.getMyInvitations(userId);
 	}
 
 	@PostMapping("/api/invitations/{invitationId}/accept")
+	@Operation(summary = "Chấp nhận lời mời")
+	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
+	@ApiResponse(responseCode = "400", description = "BAD_REQUEST — invitationId không phải số nguyên.")
+	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND — lời mời không tồn tại hoặc không gửi tới người gọi.")
+	@ApiResponse(responseCode = "409",
+			description = "INVITATION_NOT_PENDING nếu lời mời đã được xử lý; ALREADY_MEMBER nếu người gọi đã thuộc nhóm.")
 	public GroupResponse accept(@CurrentUserId Long userId, @PathVariable Long invitationId) {
 		return this.invitationService.accept(invitationId, userId);
 	}
 
 	@PostMapping("/api/invitations/{invitationId}/decline")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Từ chối lời mời")
+	@ApiResponse(responseCode = "400", description = "BAD_REQUEST — invitationId không phải số nguyên.")
+	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND — lời mời không tồn tại hoặc không gửi tới người gọi.")
+	@ApiResponse(responseCode = "409", description = "INVITATION_NOT_PENDING — lời mời đã được xử lý.")
 	public void decline(@CurrentUserId Long userId, @PathVariable Long invitationId) {
 		this.invitationService.decline(invitationId, userId);
 	}

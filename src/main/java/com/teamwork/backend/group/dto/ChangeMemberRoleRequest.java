@@ -1,6 +1,7 @@
 package com.teamwork.backend.group.dto;
 
 import com.teamwork.backend.group.GroupRole;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -13,6 +14,7 @@ import jakarta.validation.constraints.Pattern;
  */
 public record ChangeMemberRoleRequest(
 
+		@Schema(allowableValues = { "LEADER", "MEMBER" })
 		@NotNull(message = "Vai trò không được để trống")
 		@Pattern(regexp = "LEADER|MEMBER", message = "Vai trò phải là LEADER hoặc MEMBER")
 		String role) {

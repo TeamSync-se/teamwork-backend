@@ -30,6 +30,7 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/teamwork
       DB_USERNAME: teamwork
       DB_PASSWORD: teamwork
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       JWT_SECRET: ${JWT_SECRET:-}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}

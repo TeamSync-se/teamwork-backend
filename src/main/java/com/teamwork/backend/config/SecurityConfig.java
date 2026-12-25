@@ -1,5 +1,10 @@
 package com.teamwork.backend.config;
 
+import com.teamwork.backend.common.error.ApiProblems;
+import com.teamwork.backend.common.error.CommonErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -11,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -35,9 +41,26 @@ public class SecurityConfig {
 			PathPatternRequestMatcher.pathPattern("/api/auth/**"), PathPatternRequestMatcher.pathPattern("/api/health"),
 			PathPatternRequestMatcher.pathPattern("/ws"));
 
+	private static final RequestMatcher DOCS_ENDPOINTS = new OrRequestMatcher(
+			PathPatternRequestMatcher.pathPattern("/swagger-ui"),
+			PathPatternRequestMatcher.pathPattern("/swagger-ui/**"),
+			PathPatternRequestMatcher.pathPattern("/v3/api-docs"),
+			PathPatternRequestMatcher.pathPattern("/v3/api-docs.yaml"),
+			PathPatternRequestMatcher.pathPattern("/v3/api-docs/swagger-config"));
+
+	// Web MVC có thể phục vụ bản WebJar thô kể cả khi springdoc đã tắt UI.
+	private static final RequestMatcher DOCS_ALTERNATE_PATHS = new OrRequestMatcher(
+			PathPatternRequestMatcher.pathPattern("/swagger-ui.html"),
+			PathPatternRequestMatcher.pathPattern("/webjars/swagger-ui/**"));
+
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper,
+			@Value("${app.api-docs.enabled:false}") boolean docsEnabled) throws Exception {
 		SecurityErrorHandler errorHandler = new SecurityErrorHandler(jsonMapper);
+		RequestMatcher publicEndpoints = docsEnabled ? new OrRequestMatcher(PUBLIC_ENDPOINTS, DOCS_ENDPOINTS)
+				: PUBLIC_ENDPOINTS;
+		RequestMatcher unavailableDocs = docsEnabled ? DOCS_ALTERNATE_PATHS
+				: new OrRequestMatcher(DOCS_ENDPOINTS, DOCS_ALTERNATE_PATHS);
 		http
 			// Bộ lọc CORS đứng trước bước xác thực, nên request kiểm tra trước (preflight) không cần token
 			// và response 401 vẫn có header CORS để frontend đọc được mã lỗi.
@@ -48,16 +71,26 @@ public class SecurityConfig {
 			// Backend không có API đăng xuất: frontend tự xóa token (docs/api/auth.md mục 4).
 			.logout(AbstractHttpConfigurer::disable)
 			.authorizeHttpRequests((requests) -> requests
-				.requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+				.requestMatchers(publicEndpoints).permitAll()
 				.anyRequest().authenticated())
 			.oauth2ResourceServer((resourceServer) -> resourceServer
 				.jwt(Customizer.withDefaults())
-				.bearerTokenResolver(bearerTokenResolver())
+				.bearerTokenResolver(bearerTokenResolver(publicEndpoints))
 				.authenticationEntryPoint(errorHandler)
 				.accessDeniedHandler(errorHandler))
 			.exceptionHandling((exceptions) -> exceptions
 				.authenticationEntryPoint(errorHandler)
 				.accessDeniedHandler(errorHandler));
+		// Chặn cả tài nguyên tĩnh và đường dẫn mặc định sau khi xác thực.
+		http.addFilterAfter((request, response, chain) -> {
+			HttpServletRequest httpRequest = (HttpServletRequest) request;
+			if (unavailableDocs.matches(httpRequest)) {
+				errorHandler.write((HttpServletResponse) response,
+						ApiProblems.of(CommonErrorCode.NOT_FOUND, httpRequest.getRequestURI()));
+				return;
+			}
+			chain.doFilter(request, response);
+		}, AuthorizationFilter.class);
 		return http.build();
 	}
 
@@ -65,9 +98,9 @@ public class SecurityConfig {
 	 * Bỏ qua header {@code Authorization} ở API công khai. Nếu không, token cũ hoặc hỏng còn nằm trong cookie của
 	 * frontend làm chính API đăng nhập trả 401, và người dùng không đăng nhập lại được.
 	 */
-	private static BearerTokenResolver bearerTokenResolver() {
+	private static BearerTokenResolver bearerTokenResolver(RequestMatcher publicEndpoints) {
 		DefaultBearerTokenResolver headerResolver = new DefaultBearerTokenResolver();
-		return (request) -> PUBLIC_ENDPOINTS.matches(request) ? null : headerResolver.resolve(request);
+		return (request) -> publicEndpoints.matches(request) ? null : headerResolver.resolve(request);
 	}
 
 	/** Băm mật khẩu bằng BCrypt (NFR-01, QĐ01). BCrypt chỉ nhận tối đa 72 byte; xem {@code @PasswordLength}. */

@@ -1,5 +1,6 @@
 package com.teamwork.backend.auth.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -14,19 +15,24 @@ import jakarta.validation.constraints.Size;
 @PasswordsMatch
 public record RegisterRequest(
 
+		@Schema(description = "Bỏ khoảng trắng hai đầu trước khi kiểm tra.")
 		@NotBlank(message = "Họ tên không được để trống")
 		@Size(max = 100, message = "Họ tên tối đa 100 ký tự")
 		String fullName,
 
+		@Schema(description = "Bỏ khoảng trắng hai đầu và không phân biệt hoa thường.", example = "nguoi-dung@example.com")
 		@NotBlank(message = "Email không được để trống")
 		@Email(message = "Email không đúng định dạng")
 		@Size(max = 255, message = "Email tối đa 255 ký tự")
 		String email,
 
+		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY, minLength = 8, maxLength = 64,
+				description = "Từ 8 đến 64 ký tự và tối đa 72 byte UTF-8. Giữ nguyên khoảng trắng.")
 		@NotNull(message = "Mật khẩu không được để trống")
 		@PasswordLength
 		String password,
 
+		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY, description = "Phải khớp hoàn toàn với password.")
 		@NotNull(message = "Vui lòng nhập lại mật khẩu")
 		String confirmPassword) {
 

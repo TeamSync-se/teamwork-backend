@@ -41,6 +41,12 @@
 - `/api/auth/**` và `/api/health` bỏ qua header `Authorization` nếu frontend có gửi kèm, nên token cũ hay hỏng không làm hỏng việc đăng nhập lại.
 - Backend không dùng cookie để giữ phiên. Cách frontend lưu token được gợi ý ở mục 5 của [auth.md](auth.md).
 
+### 3.1. Truy cập tài liệu Swagger
+
+- `API_DOCS_ENABLED` mặc định `false` và được đọc khi khởi động. Khi bật, chỉ các đường dẫn tài liệu `/swagger-ui`, `/swagger-ui/**`, `/v3/api-docs`, `/v3/api-docs.yaml` và `/v3/api-docs/swagger-config` được mở mà không cần JWT. Swagger dùng cùng backend với trang tài liệu.
+- Đường dẫn mặc định `/swagger-ui.html` và các đường dẫn WebJar thô `/webjars/swagger-ui/**` không được phục vụ. Khi tắt tài liệu, mọi đường dẫn ở trên không trả UI hay đặc tả. Thiếu hoặc sai JWT trả `401 UNAUTHORIZED`; JWT hợp lệ nhận `404 NOT_FOUND` dạng Problem Details.
+- Ngoại lệ chỉ dành cho tài liệu. API nghiệp vụ giữ yêu cầu xác thực và kiểm tra quyền hiện hành. Hợp đồng Markdown của từng phân hệ vẫn là nguồn chốt hành vi API.
+
 ## 4. Mã HTTP
 
 | Mã | Khi nào |

@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import com.teamwork.backend.ai.SummarySourceType;
 import com.teamwork.backend.common.json.IsoOffsetDateTimeDeserializer;
 import com.teamwork.backend.thread.ThreadTargetType;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -27,13 +28,19 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 public record AiSummaryRequest(
 		@NotNull(message = "Nguồn tóm tắt không được để trống")
 		SummarySourceType sourceType,
+		@Schema(nullable = true, description = "Bắt buộc với THREAD; bỏ qua hoặc gửi null với GROUP_CHAT.")
 		ThreadTargetType targetType,
+		@Schema(types = { "integer", "null" }, minimum = "1",
+				description = "Bắt buộc với THREAD; bỏ qua hoặc gửi null với GROUP_CHAT.")
 		Long targetId,
+		@Schema(types = { "integer", "null" }, defaultValue = "50")
 		@Min(value = 1, message = "Số tin nhắn tóm tắt phải từ 1 đến 100")
 		@Max(value = 100, message = "Số tin nhắn tóm tắt phải từ 1 đến 100")
 		Integer limit,
+		@Schema(types = { "string", "null" }, format = "date-time", description = "Mốc bắt đầu, bao gồm cả thời điểm này.")
 		@JsonDeserialize(using = IsoOffsetDateTimeDeserializer.class)
 		OffsetDateTime from,
+		@Schema(types = { "string", "null" }, format = "date-time", description = "Mốc kết thúc, bao gồm cả thời điểm này. Không nhỏ hơn from.")
 		@JsonDeserialize(using = IsoOffsetDateTimeDeserializer.class)
 		OffsetDateTime to) {
 

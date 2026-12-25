@@ -3,6 +3,7 @@ package com.teamwork.backend.dashboard.dto;
 import java.time.Instant;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.teamwork.backend.meeting.MeetingStatus;
 
 /**
@@ -16,10 +17,10 @@ public record DashboardMeetingResponse(
 		String title,
 		MeetingStatus status,
 		@JsonFormat(shape = JsonFormat.Shape.STRING)
-		Instant confirmedStartTime,
+		@Schema(types = { "string", "null" }, format = "date-time") Instant confirmedStartTime,
 		@JsonFormat(shape = JsonFormat.Shape.STRING)
-		Instant confirmedEndTime,
-		String externalLink,
+		@Schema(types = { "string", "null" }, format = "date-time") Instant confirmedEndTime,
+		@Schema(types = { "string", "null" }) String externalLink,
 		boolean hasMyVote) {
 
 }
