@@ -45,7 +45,6 @@ public class ResourceController {
 	@ApiResponse(responseCode = "400",
 			description = "BAD_REQUEST nếu groupId sai kiểu; VALIDATION_ERROR nếu file hoặc description không hợp lệ.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
-	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	@ApiResponse(responseCode = "413", description = "PAYLOAD_TOO_LARGE — tệp vượt 50 MiB.")
 	@ApiResponse(responseCode = "502", description = "EXTERNAL_SERVICE_ERROR — dịch vụ lưu tệp trả lỗi.")
 	@ApiResponse(responseCode = "503", description = "EXTERNAL_SERVICE_ERROR — dịch vụ lưu tệp không phản hồi.")
@@ -63,6 +62,7 @@ public class ResourceController {
 	@ApiResponse(responseCode = "400",
 			description = "BAD_REQUEST nếu groupId, page hoặc size sai kiểu; VALIDATION_ERROR nếu page/size ngoài khoảng.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public PageResponse<ResourceResponse> list(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@RequestParam(defaultValue = "0") @Min(value = 0, message = "Số trang không được nhỏ hơn 0") int page,
 			@RequestParam(defaultValue = "20") @Min(value = 1, message = "Số tài nguyên mỗi trang phải từ 1 đến 100")
@@ -77,7 +77,6 @@ public class ResourceController {
 	@ApiResponse(responseCode = "400", description = "BAD_REQUEST — groupId hoặc resourceId không phải số nguyên.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — không tìm thấy nhóm/tài nguyên hoặc người gọi không thuộc nhóm.")
 	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
-	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public ResourceResponse get(@PathVariable Long groupId, @PathVariable Long resourceId,
 			@CurrentUserId Long userId) {
 		return this.service.get(groupId, resourceId, userId);
@@ -90,6 +89,7 @@ public class ResourceController {
 	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
 	@ApiResponse(responseCode = "400", description = "BAD_REQUEST — groupId hoặc resourceId không phải số nguyên.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — không tìm thấy nhóm/tài nguyên hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public ResourceDownloadUrlResponse downloadUrl(@PathVariable Long groupId, @PathVariable Long resourceId,
 			@CurrentUserId Long userId) {
 		return this.service.createDownloadUrl(groupId, resourceId, userId);

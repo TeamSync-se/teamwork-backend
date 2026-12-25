@@ -26,8 +26,9 @@ public record RegisterRequest(
 		@Size(max = 255, message = "Email tối đa 255 ký tự")
 		String email,
 
-		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY, minLength = 8, maxLength = 64,
-				description = "Từ 8 đến 64 ký tự và tối đa 72 byte UTF-8. Giữ nguyên khoảng trắng.")
+		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY,
+				description = "Từ 8 đến 64 đơn vị UTF-16 theo độ dài chuỗi Java, tối đa 72 byte UTF-8. "
+						+ "Ký tự ngoài BMP, ví dụ một số emoji, tính là hai đơn vị. Giữ nguyên khoảng trắng.")
 		@NotNull(message = "Mật khẩu không được để trống")
 		@PasswordLength
 		String password,

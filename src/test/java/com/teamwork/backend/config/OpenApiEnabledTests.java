@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -183,9 +184,11 @@ class OpenApiEnabledTests {
 		JsonNode register = schema("RegisterRequest");
 		assertThat(register.path("required").valueStream().map(JsonNode::asString))
 			.containsExactlyInAnyOrder("fullName", "email", "password", "confirmPassword");
-		assertThat(register.at("/properties/password/minLength").asInt()).isEqualTo(8);
-		assertThat(register.at("/properties/password/maxLength").asInt()).isEqualTo(64);
-		assertThat(register.at("/properties/password/description").asString()).contains("72 byte UTF-8");
+		JsonNode password = register.at("/properties/password");
+		assertThat(password.path("writeOnly").asBoolean()).isTrue();
+		assertThat(password.has("minLength")).isFalse();
+		assertThat(password.has("maxLength")).isFalse();
+		assertThat(password.path("description").asString()).contains("8 đến 64 đơn vị UTF-16", "72 byte UTF-8");
 		assertThat(register.at("/properties/confirmPassword/writeOnly").asBoolean()).isTrue();
 		assertThat(schema("LoginRequest").at("/properties/password/writeOnly").asBoolean()).isTrue();
 		assertThat(schema("LoginRequest").at("/properties/password/maxLength").isMissingNode()).isTrue();
@@ -220,6 +223,57 @@ class OpenApiEnabledTests {
 		assertThat(operation("/api/notifications", "get").path("parameters").valueStream()
 			.filter(parameter -> "isRead".equals(parameter.path("name").asString()))
 			.map(parameter -> parameter.at("/schema/type").asString())).containsExactly("boolean");
+	}
+
+	@Test
+	void documentsNonBlankFieldsInTheGeneratedRequestSchemas() {
+		var registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+		Map.of(
+				"CreateGroupRequest", List.of("name"),
+				"CreateMeetingRequest", List.of("title"),
+				"CreateTaskRequest", List.of("title"),
+				"CreateInvitationRequest", List.of("email"),
+				"SendMessageRequest", List.of("content"),
+				"SendThreadMessageRequest", List.of("content"),
+				"RegisterRequest", List.of("fullName", "email"),
+				"LoginRequest", List.of("email"),
+				"UpdateUserRequest", List.of("fullName"),
+				"UpdateGroupRequest", List.of("name")).forEach((request, fields) -> fields.forEach(field -> {
+					JsonNode property = schema(request).path("properties").path(field);
+					assertThat(property.path("minLength").asInt()).as("%s.%s", request, field).isEqualTo(1);
+					var validator = registry.getSchema(property.toString(), InputFormat.JSON);
+					for (String blank : List.of("", " \t", "\u2003")) {
+						assertThat(validator.validate(this.json.writeValueAsString(blank), InputFormat.JSON))
+							.as("%s.%s", request, field).isNotEmpty();
+					}
+					assertThat(validator.validate("\"demo@example.com\"", InputFormat.JSON))
+						.as("%s.%s", request, field).isEmpty();
+				}));
+	}
+
+	@Test
+	void documentsInternalErrorsForReadingResourcesAndMessages() {
+		for (String suffix : List.of("/resources", "/resources/{resourceId}", "/resources/{resourceId}/download-url",
+				"/messages", "/thread-messages")) {
+			String path = GROUP + suffix;
+			JsonNode error = operation(path, "get").at("/responses/500");
+			assertThat(error.path("description").asString()).as(path).contains("INTERNAL_ERROR");
+			assertThat(error.at("/content/application~1problem+json/schema/$ref").asString())
+				.as(path).isEqualTo("#/components/schemas/ApiProblem");
+		}
+	}
+
+	@Test
+	@Transactional
+	void registrationSchemaAcceptsPasswordAtUtf16Minimum() throws Exception {
+		String password = "😀".repeat(4);
+		String request = this.json.writeValueAsString(Map.of("email", "swagger-utf16@example.com",
+				"fullName", "Tài khoản thử Swagger", "password", password, "confirmPassword", password));
+		var registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+		var validator = registry.getSchema(schema("RegisterRequest").toString(), InputFormat.JSON);
+		assertThat(validator.validate(request, InputFormat.JSON)).isEmpty();
+		this.mvc.perform(post("/api/auth/register").contentType(APPLICATION_JSON).content(request))
+			.andExpect(status().isCreated());
 	}
 
 	@Test
@@ -262,6 +316,10 @@ class OpenApiEnabledTests {
 		assertThat(validator.validate("{}", InputFormat.JSON)).isNotEmpty();
 		assertThat(validator.validate("{\"unsupported\":true}", InputFormat.JSON)).isNotEmpty();
 		assertThat(validator.validate("{\"" + fields[0] + "\":null}", InputFormat.JSON)).isNotEmpty();
+		for (String blank : List.of("", " \t", "\u2003")) {
+			String request = this.json.writeValueAsString(Map.of(fields[0], blank));
+			assertThat(validator.validate(request, InputFormat.JSON)).isNotEmpty();
+		}
 	}
 
 	private String registerAndLogin(String email) throws Exception {

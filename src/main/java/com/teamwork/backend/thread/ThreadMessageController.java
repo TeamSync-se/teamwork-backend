@@ -43,7 +43,6 @@ public class ThreadMessageController {
 	@ApiResponse(responseCode = "404",
 			description = "NOT_FOUND — nhóm hoặc đối tượng không tồn tại, đối tượng thuộc nhóm khác hoặc người gọi không thuộc nhóm.")
 	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
-	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public ThreadMessageResponse send(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@Valid @RequestBody SendThreadMessageRequest request) {
 		return this.service.send(groupId, userId, request);
@@ -58,6 +57,7 @@ public class ThreadMessageController {
 					+ " page/size ngoài khoảng.")
 	@ApiResponse(responseCode = "404",
 			description = "NOT_FOUND — nhóm hoặc đối tượng không tồn tại, đối tượng thuộc nhóm khác hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public PageResponse<ThreadMessageResponse> list(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@RequestParam ThreadTargetType targetType,
 			@RequestParam @Positive(message = "Mã đối tượng phải lớn hơn 0") Long targetId,

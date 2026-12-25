@@ -40,7 +40,6 @@ public class MessageController {
 			description = "BAD_REQUEST nếu groupId hoặc JSON sai; VALIDATION_ERROR nếu nội dung trống hoặc quá dài.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
 	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
-	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public MessageResponse send(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@Valid @RequestBody SendMessageRequest request) {
 		return this.service.send(groupId, userId, request);
@@ -53,6 +52,7 @@ public class MessageController {
 	@ApiResponse(responseCode = "400",
 			description = "BAD_REQUEST nếu ID hoặc tham số phân trang sai kiểu; VALIDATION_ERROR nếu page hoặc size ngoài khoảng.")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
 	public PageResponse<MessageResponse> list(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@RequestParam(defaultValue = "0") @Min(value = 0, message = "Số trang không được nhỏ hơn 0") int page,
 			@RequestParam(defaultValue = "20") @Min(value = 1, message = "Số tin nhắn mỗi trang phải từ 1 đến 100")

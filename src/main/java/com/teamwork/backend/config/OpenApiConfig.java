@@ -24,8 +24,10 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.customizers.PropertyCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,6 +46,10 @@ class OpenApiConfig {
 	private static final String FIELD_ERROR = "ValidationFieldError";
 
 	private static final String SCHEMA_PREFIX = "#/components/schemas/";
+
+	// JSON Schema tìm một ký tự không thuộc tập khoảng trắng của String.isBlank().
+	private static final String NON_BLANK = "[^\\u0009-\\u000D\\u001C-\\u0020\\u1680"
+			+ "\\u2000-\\u2006\\u2008-\\u200A\\u2028\\u2029\\u205F\\u3000]";
 
 	@Bean
 	OpenAPI teamSyncOpenApi() {
@@ -96,16 +102,27 @@ class OpenApiConfig {
 	}
 
 	@Bean
+	PropertyCustomizer documentNotBlankProperties() {
+		return (schema, type) -> {
+			if (schema != null && type.getCtxAnnotations() != null && Arrays.stream(type.getCtxAnnotations())
+				.anyMatch(annotation -> annotation.annotationType() == NotBlank.class)) {
+				schema.setPattern(NON_BLANK);
+			}
+			return schema;
+		};
+	}
+
+	@Bean
 	OpenApiCustomizer documentWireSchemas() {
 		return api -> {
-			addPatchAlternatives(api, "UpdateGroupRequest", List.of("name", "description"));
-			addPatchAlternatives(api, "UpdateTaskRequest", List.of("title", "description", "dueDate"));
+			addPatchAlternatives(api, "UpdateGroupRequest", "name", List.of("name", "description"));
+			addPatchAlternatives(api, "UpdateTaskRequest", "title", List.of("title", "description", "dueDate"));
 			Schema<?> meeting = api.getComponents().getSchemas().get("CreateMeetingRequest");
 			// Springdoc giữ minItems=0 từ @Size(max=20), dù trường cũng có @NotEmpty.
 			if (meeting != null) {
 				meeting.getProperties().get("timeSlots").setMinItems(1);
 			}
-			api.getComponents().getSchemas().values().forEach(OpenApiConfig::includeNullEnumProperties);
+			api.getComponents().getSchemas().values().forEach(OpenApiConfig::normalizePropertySchemas);
 			Set<String> visited = new HashSet<>();
 			api.getPaths().values().stream()
 				.flatMap(path -> path.readOperations().stream())
@@ -116,9 +133,10 @@ class OpenApiConfig {
 		};
 	}
 
-	private static void addPatchAlternatives(OpenAPI api, String name, List<String> fields) {
+	private static void addPatchAlternatives(OpenAPI api, String name, String nonBlankField, List<String> fields) {
 		Schema<?> schema = api.getComponents().getSchemas().get(name);
 		if (schema != null) {
+			schema.getProperties().get(nonBlankField).setPattern(NON_BLANK);
 			// anyOf cho phép gửi đồng thời nhiều trường, nhưng từ chối cả {} và body chỉ có trường không hỗ trợ.
 			for (String field : fields) {
 				schema.addAnyOfItem(new ObjectSchema().required(List.of(field)));
@@ -126,9 +144,16 @@ class OpenApiConfig {
 		}
 	}
 
-	private static void includeNullEnumProperties(Schema<?> schema) {
-		if (schema.getProperties() != null) {
-			schema.getProperties().values().forEach(OpenApiConfig::includeNullEnumValue);
+	private static void normalizePropertySchemas(Schema<?> schema) {
+		if (schema.getProperties() == null) {
+			return;
+		}
+		for (Schema<?> property : schema.getProperties().values()) {
+			// @Size(max = ...) có thể ghi đè minLength do @NotBlank thành 0 ở bước sinh schema.
+			if (NON_BLANK.equals(property.getPattern()) && (property.getMinLength() == null || property.getMinLength() == 0)) {
+				property.setMinLength(1);
+			}
+			includeNullEnumValue(property);
 		}
 	}
 
