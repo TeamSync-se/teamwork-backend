@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
@@ -14,6 +16,7 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.ContentStreamProvider;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -36,19 +39,39 @@ class R2ObjectStorage implements ObjectStorage {
 
 	@Override
 	public void put(String key, InputStreamSource content, long sizeBytes, String contentType) {
-		try (InputStream stream = content.getInputStream()) {
-			PutObjectRequest request = PutObjectRequest.builder().bucket(this.bucket).key(key)
-				.contentType(contentType).build();
-			this.client.putObject(request, RequestBody.fromInputStream(stream, sizeBytes));
-		}
-		catch (IOException ex) {
-			throw new UncheckedIOException("Không đọc được tệp tạm của yêu cầu tải lên", ex);
+		PutObjectRequest request = PutObjectRequest.builder().bucket(this.bucket).key(key)
+			.contentType(contentType).build();
+		List<InputStream> opened = new ArrayList<>();
+		// Mở luồng mới mỗi lần SDK yêu cầu để retry hoạt động với luồng không hỗ trợ mark/reset.
+		ContentStreamProvider provider = () -> {
+			try {
+				InputStream stream = content.getInputStream();
+				opened.add(stream);
+				return stream;
+			}
+			catch (IOException ex) {
+				throw new UncheckedIOException("Không đọc được tệp tạm của yêu cầu tải lên", ex);
+			}
+		};
+		try {
+			this.client.putObject(request, RequestBody.fromContentProvider(provider, sizeBytes, contentType));
 		}
 		catch (S3Exception ex) {
 			throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_ERROR);
 		}
 		catch (SdkClientException ex) {
 			throw new BusinessException(CommonErrorCode.EXTERNAL_SERVICE_UNAVAILABLE);
+		}
+		finally {
+			// Đóng mọi luồng đã mở, kể cả luồng của lần gửi lỗi, để tệp tạm xóa được ngay.
+			for (InputStream stream : opened) {
+				try {
+					stream.close();
+				}
+				catch (IOException ignored) {
+					// Đã gửi xong hoặc đã có lỗi chính; lỗi đóng luồng không đổi kết quả.
+				}
+			}
 		}
 	}
 
