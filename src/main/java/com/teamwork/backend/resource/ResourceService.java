@@ -2,6 +2,7 @@ package com.teamwork.backend.resource;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.teamwork.backend.common.access.GroupAccessService;
@@ -29,6 +30,10 @@ import org.springframework.web.multipart.MultipartFile;
 public class ResourceService {
 
 	static final Duration DOWNLOAD_URL_TTL = Duration.ofMinutes(5);
+
+	static final Duration PREVIEW_URL_TTL = Duration.ofMinutes(5);
+
+	private static final Set<String> PREVIEWABLE_TYPES = Set.of("image/png", "image/jpeg", "application/pdf");
 
 	static final String RESOURCE_NOT_FOUND_MESSAGE = "Không tìm thấy tài nguyên";
 
@@ -108,6 +113,19 @@ public class ResourceService {
 		this.access.requireMember(groupId, userId);
 		Resource resource = findInGroup(resourceId, groupId);
 		return this.storage.presignDownload(resource.getStorageKey(), resource.getFileName(), DOWNLOAD_URL_TTL);
+	}
+
+	/** Mỗi lần gọi đều kiểm tra lại quyền, sự tồn tại và định dạng rồi ký URL xem trước mới; không lưu URL. */
+	@Transactional(readOnly = true)
+	public ResourceDownloadUrlResponse createPreviewUrl(Long groupId, Long resourceId, Long userId) {
+		this.access.requireMember(groupId, userId);
+		Resource resource = findInGroup(resourceId, groupId);
+		// Kiểm tra định dạng sau quyền và sự tồn tại để không làm lộ loại tệp của nhóm khác.
+		if (!PREVIEWABLE_TYPES.contains(resource.getContentType())) {
+			throw new BusinessException(ResourceErrorCode.PREVIEW_NOT_SUPPORTED);
+		}
+		return this.storage.presignPreview(resource.getStorageKey(), resource.getFileName(), resource.getContentType(),
+				PREVIEW_URL_TTL);
 	}
 
 	private Page<Resource> find(Long groupId, String fileName, Pageable pageable) {

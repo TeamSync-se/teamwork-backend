@@ -58,4 +58,10 @@ public class ResourceController {
 		return this.service.createDownloadUrl(groupId, resourceId, userId);
 	}
 
+	@GetMapping("/{resourceId}/preview-url")
+	public ResourceDownloadUrlResponse previewUrl(@PathVariable Long groupId, @PathVariable Long resourceId,
+			@CurrentUserId Long userId) {
+		return this.service.createPreviewUrl(groupId, resourceId, userId);
+	}
+
 }
