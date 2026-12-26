@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import com.jayway.jsonpath.JsonPath;
 import com.teamwork.backend.TestcontainersConfiguration;
@@ -39,7 +40,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -62,6 +65,7 @@ class ResourceQueryControllerTests {
 	private static final String LIST = "/api/groups/{groupId}/resources";
 	private static final String DETAIL = LIST + "/{resourceId}";
 	private static final String DOWNLOAD = DETAIL + "/download-url";
+	private static final String PREVIEW = DETAIL + "/preview-url";
 	private static final Instant T0 = Instant.parse("2026-12-01T08:00:00Z");
 	private static final DateTimeFormatter AMZ_DATE = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'");
 
@@ -226,7 +230,8 @@ class ResourceQueryControllerTests {
 		assertThat(url.getHost()).isEqualTo("test-account.r2.cloudflarestorage.com");
 		assertThat(url.getPath()).isEqualTo("/test-bucket/" + storageKey(id));
 		Map<String, String> query = queryOf(url);
-		assertThat(query).containsEntry("X-Amz-Expires", "300").containsKey("X-Amz-Signature");
+		assertThat(query).containsEntry("X-Amz-Expires", "300").containsKey("X-Amz-Signature")
+			.doesNotContainKey("response-content-type");
 		ContentDisposition disposition = ContentDisposition.parse(query.get("response-content-disposition"));
 		assertThat(disposition.isAttachment()).isTrue();
 		assertThat(disposition.getFilename()).isEqualTo("Báo cáo nhóm 04.pdf");
@@ -238,6 +243,72 @@ class ResourceQueryControllerTests {
 		verifyNoInteractions(r2);
 	}
 
+	@ParameterizedTest
+	@MethodSource("previewableTypes")
+	void signsInlinePreviewUrlForSupportedTypes(GroupRole role, String fileName, String contentType) throws Exception {
+		User actor = role == GroupRole.LEADER ? leader : member;
+		User uploader = role == GroupRole.LEADER ? member : leader;
+		long id = insert(group, uploader, fileName, contentType, T0);
+		Instant before = Instant.now();
+
+		String body = call(PREVIEW + "?contentType=text/html", actor, group.getId(), id).andExpect(status().isOk())
+			.andExpect(jsonPath("$.storageKey").doesNotExist())
+			.andReturn().getResponse().getContentAsString();
+
+		Map<String, Object> response = JsonPath.read(body, "$");
+		assertThat(response).containsOnlyKeys("url", "expiresAt");
+		URI url = URI.create((String) response.get("url"));
+		assertThat(url.getScheme()).isEqualTo("https");
+		assertThat(url.getHost()).isEqualTo("test-account.r2.cloudflarestorage.com");
+		assertThat(url.getPath()).isEqualTo("/test-bucket/" + storageKey(id));
+		Map<String, String> query = queryOf(url);
+		assertThat(query).containsEntry("X-Amz-Expires", "300").containsKey("X-Amz-Signature")
+			.containsEntry("response-content-type", contentType);
+		ContentDisposition disposition = ContentDisposition.parse(query.get("response-content-disposition"));
+		assertThat(disposition.isInline()).isTrue();
+		assertThat(disposition.getFilename()).isEqualTo(fileName);
+
+		Instant signedAt = LocalDateTime.parse(query.get("X-Amz-Date"), AMZ_DATE).toInstant(ZoneOffset.UTC);
+		assertThat(signedAt).isBetween(before.minusSeconds(1), Instant.now());
+		assertThat(Instant.parse((String) response.get("expiresAt"))).isEqualTo(signedAt.plusSeconds(300));
+		verifyNoInteractions(r2);
+	}
+
+	static Stream<Arguments> previewableTypes() {
+		return Stream.of(GroupRole.values())
+			.flatMap(role -> Stream.of(
+					Arguments.of(role, "Báo cáo nhóm 04.png", "image/png"),
+					Arguments.of(role, "Báo cáo nhóm 04.jpg", "image/jpeg"),
+					Arguments.of(role, "Báo cáo nhóm 04.pdf", "application/pdf")));
+	}
+
+	@Test
+	void rejectsPreviewOfUnsupportedTypes() throws Exception {
+		for (Map.Entry<String, String> unsupported : Map.of(
+				"tai-lieu.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				"giao-dien.fig", "application/octet-stream",
+				"ma-nguon.zip", "application/zip").entrySet()) {
+			long id = insert(group, leader, unsupported.getKey(), unsupported.getValue(), T0);
+			problem(call(PREVIEW, member, group.getId(), id), 400, "PREVIEW_NOT_SUPPORTED")
+				.andExpect(jsonPath("$.detail").value("Chỉ xem trước được ảnh PNG, JPG và tệp PDF"))
+				.andExpect(jsonPath("$.errors").doesNotExist());
+		}
+	}
+
+	@Test
+	void unsupportedTypeIsNotRevealedToOutsiders() throws Exception {
+		long zipInGroup = insert(group, leader, "ma-nguon.zip", "application/zip", T0);
+		User outsider = users.save(new User("Người ngoài", "outsider-preview@example.com", "test"));
+		WorkGroup other = groups.save(new WorkGroup("Nhóm khác", null));
+		memberships.save(new GroupMember(other, outsider, GroupRole.LEADER));
+		long zipInOther = insert(other, outsider, "khac.zip", "application/zip", T0);
+
+		problem(call(PREVIEW, outsider, group.getId(), zipInGroup), 404, "NOT_FOUND")
+			.andExpect(jsonPath("$.detail").value("Không tìm thấy nhóm"));
+		problem(call(PREVIEW, member, group.getId(), zipInOther), 404, "NOT_FOUND")
+			.andExpect(jsonPath("$.detail").value("Không tìm thấy tài nguyên"));
+	}
+
 	@Test
 	void unknownOrForeignResourceIsNotFound() throws Exception {
 		WorkGroup other = groups.save(new WorkGroup("Nhóm khác", null));
@@ -245,7 +316,7 @@ class ResourceQueryControllerTests {
 		long foreign = insert(other, leader, "nhom-khac.pdf", T0);
 		long missing = foreign + 1000;
 
-		for (String path : List.of(DETAIL, DOWNLOAD)) {
+		for (String path : List.of(DETAIL, DOWNLOAD, PREVIEW)) {
 			for (long resourceId : new long[] { foreign, missing }) {
 				problem(call(path, leader, group.getId(), resourceId), 404, "NOT_FOUND")
 					.andExpect(jsonPath("$.detail").value("Không tìm thấy tài nguyên"));
@@ -273,6 +344,7 @@ class ResourceQueryControllerTests {
 		call(LIST, member, group.getId()).andExpect(status().isOk());
 		call(DETAIL, member, group.getId(), id).andExpect(status().isOk());
 		call(DOWNLOAD, member, group.getId(), id).andExpect(status().isOk());
+		call(PREVIEW, member, group.getId(), id).andExpect(status().isOk());
 
 		jdbc.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.getId(), member.getId());
 
@@ -285,20 +357,27 @@ class ResourceQueryControllerTests {
 		problem(get(LIST, group.getId()), 401, "UNAUTHORIZED");
 		problem(get(DETAIL, group.getId(), id), 401, "UNAUTHORIZED");
 		problem(get(DOWNLOAD, group.getId(), id), 401, "UNAUTHORIZED");
+		problem(get(PREVIEW, group.getId(), id), 401, "UNAUTHORIZED");
 		problem(call(LIST, member, "abc"), 400, "BAD_REQUEST");
 		problem(call(DETAIL, member, "abc", id), 400, "BAD_REQUEST");
 		problem(call(DETAIL, member, group.getId(), "abc"), 400, "BAD_REQUEST");
 		problem(call(DOWNLOAD, member, "abc", id), 400, "BAD_REQUEST");
 		problem(call(DOWNLOAD, member, group.getId(), "abc"), 400, "BAD_REQUEST");
+		problem(call(PREVIEW, member, "abc", id), 400, "BAD_REQUEST");
+		problem(call(PREVIEW, member, group.getId(), "abc"), 400, "BAD_REQUEST");
 	}
 
 	private long insert(WorkGroup owner, User uploader, String fileName, Instant createdAt) {
+		return insert(owner, uploader, fileName, "application/pdf", createdAt);
+	}
+
+	private long insert(WorkGroup owner, User uploader, String fileName, String contentType, Instant createdAt) {
 		Long id = jdbc.queryForObject("""
 				INSERT INTO resources (group_id, uploader_id, file_name, description, content_type, size_bytes,
 					storage_key, created_at)
-				VALUES (?, ?, ?, ?, 'application/pdf', 4823450, gen_random_uuid()::text, ?)
+				VALUES (?, ?, ?, ?, ?, 4823450, gen_random_uuid()::text, ?)
 				RETURNING id""", Long.class, owner.getId(), uploader.getId(), fileName, "Mô tả của " + fileName,
-				Timestamp.from(createdAt));
+				contentType, Timestamp.from(createdAt));
 		return id;
 	}
 
@@ -326,7 +405,8 @@ class ResourceQueryControllerTests {
 
 	private void expectGroupNotFound(User user, Object groupId, long resourceId) throws Exception {
 		for (RequestBuilder request : List.of(authorized(LIST, user, groupId),
-				authorized(DETAIL, user, groupId, resourceId), authorized(DOWNLOAD, user, groupId, resourceId))) {
+				authorized(DETAIL, user, groupId, resourceId), authorized(DOWNLOAD, user, groupId, resourceId),
+				authorized(PREVIEW, user, groupId, resourceId))) {
 			problem(request, 404, "NOT_FOUND").andExpect(jsonPath("$.detail").value("Không tìm thấy nhóm"));
 		}
 	}
