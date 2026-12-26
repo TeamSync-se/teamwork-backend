@@ -15,10 +15,10 @@ public enum InvitationStatus {
 	/** Người được mời đã từ chối. */
 	DECLINED,
 
-	/** Trưởng nhóm đã thu hồi lời mời. Chưa có thao tác nào tạo ra trạng thái này; thuộc #35. */
+	/** Trưởng nhóm đã thu hồi lời mời (#35). */
 	REVOKED,
 
-	/** Lời mời đã quá hạn xác nhận. Chưa có thao tác nào tạo ra trạng thái này; thuộc #35. */
+	/** Lời mời đã quá hạn xác nhận; backend đổi sang trạng thái này khi đọc tới lời mời quá hạn (#35). */
 	EXPIRED
 
 }
