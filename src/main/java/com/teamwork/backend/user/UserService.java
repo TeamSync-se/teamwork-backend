@@ -1,7 +1,10 @@
 package com.teamwork.backend.user;
 
+import java.time.Duration;
+
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
+import com.teamwork.backend.common.storage.ObjectStorage;
 import com.teamwork.backend.user.dto.UpdateUserRequest;
 import com.teamwork.backend.user.dto.UserResponse;
 import org.springframework.stereotype.Service;
@@ -10,10 +13,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserService {
 
+	static final Duration AVATAR_URL_TTL = Duration.ofHours(1);
+
 	private final UserRepository userRepository;
 
-	public UserService(UserRepository userRepository) {
+	private final ObjectStorage storage;
+
+	public UserService(UserRepository userRepository, ObjectStorage storage) {
 		this.userRepository = userRepository;
+		this.storage = storage;
 	}
 
 	/**
@@ -26,7 +34,7 @@ public class UserService {
 	@Transactional(readOnly = true)
 	public UserResponse getCurrentUser(Long userId) {
 		return this.userRepository.findById(userId)
-			.map(UserResponse::from)
+			.map(this::toResponse)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
 	}
 
@@ -40,10 +48,16 @@ public class UserService {
 	 */
 	@Transactional
 	public UserResponse updateCurrentUser(Long userId, UpdateUserRequest request) {
-		User user = this.userRepository.findById(userId)
+		User user = this.userRepository.findByIdForUpdate(userId)
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
 		user.changeFullName(request.fullName());
-		return UserResponse.from(user);
+		return toResponse(user);
+	}
+
+	UserResponse toResponse(User user) {
+		String avatarKey = user.getAvatarKey();
+		String avatarUrl = avatarKey == null ? null : this.storage.presignGet(avatarKey, AVATAR_URL_TTL).url();
+		return UserResponse.from(user, avatarUrl);
 	}
 
 }

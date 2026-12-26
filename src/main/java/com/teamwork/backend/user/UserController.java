@@ -4,11 +4,17 @@ import com.teamwork.backend.auth.CurrentUserId;
 import com.teamwork.backend.user.dto.UpdateUserRequest;
 import com.teamwork.backend.user.dto.UserResponse;
 import jakarta.validation.Valid;
+import org.springframework.http.MediaType;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * API về người dùng, theo mục 3 của {@code docs/api/auth.md}. Cần đăng nhập.
@@ -18,9 +24,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
 	private final UserService userService;
+	private final AvatarService avatarService;
 
-	public UserController(UserService userService) {
+	public UserController(UserService userService, AvatarService avatarService) {
 		this.userService = userService;
+		this.avatarService = avatarService;
 	}
 
 	@GetMapping("/me")
@@ -31,6 +39,17 @@ public class UserController {
 	@PatchMapping("/me")
 	public UserResponse updateMe(@CurrentUserId Long userId, @Valid @RequestBody UpdateUserRequest request) {
 		return this.userService.updateCurrentUser(userId, request);
+	}
+
+	@PostMapping(path = "/me/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	public UserResponse changeAvatar(@CurrentUserId Long userId,
+			@RequestParam MultiValueMap<String, MultipartFile> files) {
+		return this.avatarService.change(userId, files);
+	}
+
+	@DeleteMapping("/me/avatar")
+	public UserResponse removeAvatar(@CurrentUserId Long userId) {
+		return this.avatarService.remove(userId);
 	}
 
 }

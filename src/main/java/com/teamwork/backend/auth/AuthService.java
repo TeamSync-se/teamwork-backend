@@ -71,7 +71,7 @@ public class AuthService {
 			throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS,
 					AuthErrorCode.EMAIL_ALREADY_EXISTS.defaultMessage(), ex);
 		}
-		return UserResponse.from(user);
+		return UserResponse.from(user, null);
 	}
 
 	/**
