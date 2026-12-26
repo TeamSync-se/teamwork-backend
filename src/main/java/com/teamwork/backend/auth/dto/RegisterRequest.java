@@ -28,11 +28,16 @@ public record RegisterRequest(
 		String password,
 
 		@NotNull(message = "Vui lòng nhập lại mật khẩu")
-		String confirmPassword) {
+		String confirmPassword) implements PasswordConfirmation {
 
 	public RegisterRequest {
 		fullName = (fullName != null) ? fullName.strip() : null;
 		email = (email != null) ? email.strip() : null;
+	}
+
+	@Override
+	public String chosenPassword() {
+		return this.password;
 	}
 
 }
