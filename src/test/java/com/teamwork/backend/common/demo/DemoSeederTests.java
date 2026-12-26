@@ -212,6 +212,8 @@ class DemoSeederTests {
 				""", Long.class, utc(now))).isEqualTo(1);
 		assertThat(this.jdbc.queryForObject("SELECT created_at FROM invitations", OffsetDateTime.class).toInstant())
 			.isEqualTo(now);
+		assertThat(this.jdbc.queryForObject("SELECT expires_at FROM invitations", OffsetDateTime.class).toInstant())
+			.isEqualTo(now.plus(7, ChronoUnit.DAYS));
 	}
 
 	@Test
@@ -276,8 +278,10 @@ class DemoSeederTests {
 		long inviter = insertUser("nguoi-khac@example.com");
 		long group = this.jdbc.queryForObject("INSERT INTO work_groups (name) VALUES ('Nhóm có sẵn') RETURNING id",
 				Long.class);
-		this.jdbc.update("INSERT INTO invitations (group_id, inviter_id, invitee_email) VALUES (?, ?, ?)", group,
-				inviter, DemoSeeder.EM);
+		this.jdbc.update("""
+				INSERT INTO invitations (group_id, inviter_id, invitee_email, expires_at)
+				VALUES (?, ?, ?, now() + INTERVAL '7 days')
+				""", group, inviter, DemoSeeder.EM);
 
 		assertThatIllegalStateException().isThrownBy(this::seed).withMessageContaining(DemoSeeder.EM);
 

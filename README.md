@@ -35,7 +35,10 @@ Lưu ý khi viết `.env`:
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | **Có**, cho phép đọc/ghi đối tượng trên bucket của môi trường | Cloudflare R2 |
 | `AI_API_KEY`, `AI_MODEL` | **Có** | Dịch vụ AI tóm tắt (Google AI Studio) |
 | `AI_BASE_URL`, `AI_TIMEOUT` | Không, mặc định `https://generativelanguage.googleapis.com` và `30s` | Địa chỉ Gemini API và thời gian chờ tối đa mỗi lần gọi AI |
-| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Chưa, cho tới khi làm tính năng gửi email; `MAIL_PORT` nếu đặt phải từ 1 đến 65535 | Email (SMTP) |
+| `INVITATION_TTL` | Không, mặc định `P7D` (7 ngày); nếu đặt phải là thời lượng dương theo ISO 8601 | Thời hạn lời mời vào nhóm |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Không. Để trống `MAIL_HOST` thì không gửi email; đã đặt thì phải có `MAIL_USERNAME` và `MAIL_PASSWORD`. `MAIL_PORT` từ 1 đến 65535, mặc định `587` | Gửi email qua SMTP có STARTTLS |
+| `MAIL_FROM` | Không, mặc định dùng `MAIL_USERNAME` | Địa chỉ người gửi email |
+| `FRONTEND_URL` | Không, mặc định `http://localhost:3000` | Địa chỉ gốc frontend để tạo liên kết trong email |
 | `DEMO_SEED_ENABLED`, `DEMO_PASSWORD` | Không, mặc định tắt. `DEMO_PASSWORD` chỉ bắt buộc khi seed được bật | Tạo dữ liệu mẫu, xem [docs/du-lieu-mau.md](docs/du-lieu-mau.md) |
 
 Biến bắt buộc mà thiếu, hoặc biến có giá trị sai, thì backend dừng ngay khi khởi động và ghi tên biến vào log; thông báo lỗi không chứa giá trị của khóa.
@@ -109,7 +112,8 @@ Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các 
 - **Bắt buộc:** `DB_URL` dạng `jdbc:postgresql://<host Neon>/neondb?sslmode=require` (host không có `-pooler`, tài khoản và mật khẩu không nhúng vào URL), `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (khóa riêng, khác khóa ở máy dev), bốn biến `R2_*` (bucket `teamsync-test`, token chỉ có quyền trên bucket này), `AI_API_KEY`, `AI_MODEL`.
 - `CORS_ALLOWED_ORIGINS` gồm `http://localhost:3000` (frontend chạy trên máy) và `https://teamsync-gamma-nine.vercel.app` (bản frontend trên Vercel, [teamsync-frontend#68](https://github.com/TeamSync-se/teamsync-frontend/issues/68)), cách nhau bằng dấu phẩy. Thêm origin khác thì nối vào; origin không có `/` ở cuối, không dùng `*`.
 - `PORT=8080`: Render chuyển request vào cổng ghi trong biến `PORT`, phải khớp cổng 8080 của backend.
-- **Biến tùy chọn** (`AI_BASE_URL`, `AI_TIMEOUT`, `NOTIFICATIONS_DEADLINE_SCAN_DELAY`, `MAIL_*`): không tạo. Cần đổi thì đặt giá trị hợp lệ, không để chuỗi rỗng.
+- **Biến tùy chọn** (`AI_BASE_URL`, `AI_TIMEOUT`, `NOTIFICATIONS_DEADLINE_SCAN_DELAY`, `INVITATION_TTL`): không tạo. Cần đổi thì đặt giá trị hợp lệ, không để chuỗi rỗng.
+- **Gửi email** (tùy chọn): không tạo các biến này thì server test không gửi email, mọi chức năng khác vẫn chạy. Muốn gửi được thì đặt `MAIL_HOST`, `MAIL_PORT=2525`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` (địa chỉ gửi đã xác minh với dịch vụ SMTP) và `FRONTEND_URL=https://teamsync-gamma-nine.vercel.app`. Render gói Free chặn cổng 25, 465 và 587, nên phải dùng dịch vụ SMTP có cổng 2525 (ví dụ Brevo); Gmail không có cổng này.
 
 Pull request thêm biến môi trường bắt buộc mới thì báo người quản lý thêm biến trên Render **trước khi merge**. Nếu không, bản deploy mới không khởi động được và Render báo deploy lỗi.
 

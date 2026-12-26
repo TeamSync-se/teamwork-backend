@@ -109,7 +109,7 @@ Sau bước 2, Em là thành viên của nhóm và không còn là tài khoản 
 
 ## 6. Tạo lại bộ mẫu
 
-Hạn nhiệm vụ và lịch họp cố định từ lúc seed, nên sẽ cũ dần. Tạo lại CSDL demo để làm mới.
+Hạn nhiệm vụ và lịch họp cố định từ lúc seed, nên sẽ cũ dần. Lời mời của Em cũng hết hạn sau `INVITATION_TTL` (mặc định 7 ngày) kể từ lúc seed. Tạo lại CSDL demo để làm mới.
 
 > **Lệnh này xóa toàn bộ dữ liệu trong `teamwork_demo`**, kể cả những gì bạn đã nhập thêm. Kiểm tra đúng tên CSDL trước khi chạy. Backend không bao giờ tự xóa dữ liệu.
 

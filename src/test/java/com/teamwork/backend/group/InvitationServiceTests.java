@@ -2,6 +2,7 @@ package com.teamwork.backend.group;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,8 +29,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Hai request cùng lúc trên cùng một lời mời (issue #13): kết quả phải giống như khi chạy lần lượt, nhờ khóa dòng lời
- * mời và chỉ mục duy nhất một phần của bảng {@code invitations}.
+ * Hai request cùng lúc trên cùng một lời mời (issue #13, #35): kết quả phải giống như khi chạy lần lượt, nhờ khóa
+ * dòng lời mời và chỉ mục duy nhất một phần của bảng {@code invitations}.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -81,7 +82,7 @@ class InvitationServiceTests {
 	@RepeatedTest(3)
 	void concurrentAcceptsCreateOnlyOneMembership() throws Exception {
 		Invitation invitation = this.invitationRepository
-			.save(new Invitation(this.group, this.leader, "invitee@example.com", Instant.now()));
+			.save(new Invitation(this.group, this.leader, "invitee@example.com", Instant.now(), Duration.ofDays(7)));
 
 		List<Outcome> outcomes = runTwiceConcurrently(
 				() -> this.invitationService.accept(invitation.getId(), this.invitee.getId()));
@@ -114,15 +115,47 @@ class InvitationServiceTests {
 	}
 
 	/**
-	 * Chạy {@code action} trên hai luồng, cùng xuất phát sau một tín hiệu chung. Lỗi nghiệp vụ được ghi lại làm kết
-	 * quả; lỗi khác làm test thất bại.
+	 * Trưởng nhóm thu hồi đúng lúc người được mời bấm "Tham gia nhóm" (#35): đúng một thao tác thành công, và không có
+	 * trường hợp lời mời đã thu hồi mà người đó vẫn vào nhóm.
 	 */
+	@RepeatedTest(3)
+	void concurrentRevokeAndAcceptSucceedOnlyOnce() throws Exception {
+		Invitation invitation = this.invitationRepository.save(
+				new Invitation(this.group, this.leader, "invitee@example.com", Instant.now(), Duration.ofDays(7)));
+
+		List<Outcome> outcomes = runConcurrently(() -> {
+			this.invitationService.revoke(this.group.getId(), invitation.getId(), this.leader.getId());
+			return null;
+		}, () -> this.invitationService.accept(invitation.getId(), this.invitee.getId()));
+
+		assertThat(outcomes).filteredOn(Outcome::succeeded).hasSize(1);
+		assertThat(outcomes).filteredOn(outcome -> !outcome.succeeded())
+			.singleElement()
+			.extracting(Outcome::errorCode)
+			.isEqualTo(GroupErrorCode.INVITATION_NOT_PENDING);
+		boolean revokeWon = outcomes.get(0).succeeded();
+		Integer memberRows = this.jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = ?", Integer.class,
+				this.group.getId(), this.invitee.getId());
+		assertThat(memberRows).isEqualTo(revokeWon ? 0 : 1);
+		assertThat(this.invitationRepository.findById(invitation.getId()).orElseThrow().getStatus())
+			.isEqualTo(revokeWon ? InvitationStatus.REVOKED : InvitationStatus.ACCEPTED);
+	}
+
 	private static List<Outcome> runTwiceConcurrently(Callable<?> action) throws Exception {
+		return runConcurrently(action, action);
+	}
+
+	/**
+	 * Chạy mỗi {@code action} trên một luồng riêng, cùng xuất phát sau một tín hiệu chung. Lỗi nghiệp vụ được ghi lại
+	 * làm kết quả, theo đúng thứ tự của {@code actions}; lỗi khác làm test thất bại.
+	 */
+	private static List<Outcome> runConcurrently(Callable<?>... actions) throws Exception {
 		CountDownLatch start = new CountDownLatch(1);
-		ExecutorService executor = Executors.newFixedThreadPool(2);
+		ExecutorService executor = Executors.newFixedThreadPool(actions.length);
 		try {
 			List<Future<Outcome>> futures = new ArrayList<>();
-			for (int i = 0; i < 2; i++) {
+			for (Callable<?> action : actions) {
 				futures.add(executor.submit(() -> {
 					assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
 					try {

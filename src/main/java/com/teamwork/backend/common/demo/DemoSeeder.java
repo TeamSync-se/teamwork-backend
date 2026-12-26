@@ -1,6 +1,7 @@
 package com.teamwork.backend.common.demo;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -65,13 +66,16 @@ public class DemoSeeder implements ApplicationRunner {
 
 	private final DemoSeedProperties properties;
 
+	private final Duration invitationTtl;
+
 	DemoSeeder(JdbcClient jdbc, TransactionTemplate transaction, PasswordEncoder passwordEncoder, Clock clock,
-			DemoSeedProperties properties) {
+			DemoSeedProperties properties, Duration invitationTtl) {
 		this.jdbc = jdbc;
 		this.transaction = transaction;
 		this.passwordEncoder = passwordEncoder;
 		this.clock = clock;
 		this.properties = properties;
+		this.invitationTtl = invitationTtl;
 	}
 
 	@Override
@@ -308,11 +312,11 @@ public class DemoSeeder implements ApplicationRunner {
 
 	private void insertInvitation(long groupId, long inviterId, String inviteeEmail, Instant sentAt) {
 		this.jdbc.sql("""
-				INSERT INTO invitations (group_id, inviter_id, invitee_email, role, status, created_at)
-				VALUES (?, ?, ?, ?, ?, ?)
+				INSERT INTO invitations (group_id, inviter_id, invitee_email, role, status, created_at, expires_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
 				""")
 			.params(groupId, inviterId, User.normalizeEmail(inviteeEmail), GroupRole.MEMBER.name(),
-					InvitationStatus.PENDING.name(), utc(sentAt))
+					InvitationStatus.PENDING.name(), utc(sentAt), utc(sentAt.plus(this.invitationTtl)))
 			.update();
 	}
 

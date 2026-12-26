@@ -43,7 +43,8 @@ class ExternalServicePropertiesTests {
 
 	private static final String[] TEST_SERVICE_VARIABLES = { "R2_ACCOUNT_ID=test-account", "R2_ACCESS_KEY_ID=test-access",
 			"R2_SECRET_ACCESS_KEY=test-secret", "R2_BUCKET=test-bucket", "AI_API_KEY=test-ai-key", "AI_MODEL=test-model",
-			"MAIL_HOST=", "MAIL_PORT=", "MAIL_USERNAME=", "MAIL_PASSWORD=" };
+			"MAIL_HOST=", "MAIL_PORT=", "MAIL_USERNAME=", "MAIL_PASSWORD=", "MAIL_FROM=",
+			"FRONTEND_URL=" };
 
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 		.withUserConfiguration(ExternalServicesConfig.class)
@@ -78,7 +79,7 @@ class ExternalServicePropertiesTests {
 			.withPropertyValues("R2_ACCOUNT_ID=tai-khoan", "R2_ACCESS_KEY_ID=ma-khoa", "R2_SECRET_ACCESS_KEY=khoa-bi-mat",
 					"R2_BUCKET=teamwork-dev", "AI_API_KEY=khoa-ai", "AI_MODEL=model-tom-tat",
 					"AI_BASE_URL=http://localhost:8089", "AI_TIMEOUT=5s", "MAIL_HOST=smtp.example.com", "MAIL_PORT=587", "MAIL_USERNAME=nhom@example.com",
-					"MAIL_PASSWORD=mat-khau-smtp")
+					"MAIL_PASSWORD=mat-khau-smtp", "MAIL_FROM=gui@example.com", "FRONTEND_URL=https://teamsync.example.com/")
 			.run((context) -> {
 				assertThat(context.getBean(StorageProperties.class))
 					.isEqualTo(new StorageProperties("tai-khoan", "ma-khoa", "khoa-bi-mat", "teamwork-dev"));
@@ -86,7 +87,8 @@ class ExternalServicePropertiesTests {
 					.isEqualTo(new AiProperties("khoa-ai", "model-tom-tat", URI.create("http://localhost:8089"),
 							Duration.ofSeconds(5)));
 				assertThat(context.getBean(MailProperties.class))
-					.isEqualTo(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp"));
+					.isEqualTo(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp",
+							"gui@example.com", "https://teamsync.example.com"));
 			});
 	}
 
@@ -138,8 +140,37 @@ class ExternalServicePropertiesTests {
 	void mailVariablesAreOptional() {
 		this.contextRunner.run((context) -> {
 			assertThat(context).hasNotFailed();
-			assertThat(context.getBean(MailProperties.class).port()).isNull();
+			MailProperties mail = context.getBean(MailProperties.class);
+			assertThat(mail.port()).isNull();
+			assertThat(mail.enabled()).isFalse();
+			assertThat(mail.frontendUrl()).isEqualTo("http://localhost:3000");
 		});
+	}
+
+	@Test
+	void mailPortAndSenderHaveDefaults() {
+		this.contextRunner
+			.withPropertyValues("MAIL_HOST=smtp.example.com", "MAIL_USERNAME=nhom@example.com",
+					"MAIL_PASSWORD=mat-khau-smtp")
+			.run((context) -> {
+				MailProperties mail = context.getBean(MailProperties.class);
+				assertThat(mail.enabled()).isTrue();
+				assertThat(mail.portOrDefault()).isEqualTo(587);
+				assertThat(mail.from()).isEqualTo("nhom@example.com");
+			});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "MAIL_USERNAME", "MAIL_PASSWORD" })
+	void mailHostWithoutAccountStopsStartup(String missingVariable) {
+		this.contextRunner
+			.withPropertyValues("MAIL_HOST=smtp.example.com", "MAIL_USERNAME=nhom@example.com",
+					"MAIL_PASSWORD=mat-khau-smtp", missingVariable + "=")
+			.run((context) -> assertThat(context).hasFailed()
+				.getFailure()
+				.rootCause()
+				.hasMessageContaining("chưa đặt biến môi trường " + missingVariable + ";")
+				.hasMessageNotContaining("mat-khau-smtp"));
 	}
 
 	@Test
@@ -159,7 +190,7 @@ class ExternalServicePropertiesTests {
 		assertThat(new AiProperties("khoa-ai-bi-mat", "model-tom-tat",
 				URI.create("https://generativelanguage.googleapis.com"), Duration.ofSeconds(30))
 			.toString()).contains("model-tom-tat").doesNotContain("khoa-ai-bi-mat");
-		assertThat(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp").toString())
+		assertThat(new MailProperties("smtp.example.com", 587, "nhom@example.com", "mat-khau-smtp", null, null).toString())
 			.contains("smtp.example.com", "nhom@example.com")
 			.doesNotContain("mat-khau-smtp");
 	}

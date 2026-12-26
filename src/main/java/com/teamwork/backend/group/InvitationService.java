@@ -9,23 +9,30 @@ import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.error.FieldErrorDetail;
 import com.teamwork.backend.common.error.FieldValidationException;
+import com.teamwork.backend.config.InvitationProperties;
 import com.teamwork.backend.group.dto.CreateInvitationRequest;
+import com.teamwork.backend.group.dto.GroupInvitationResponse;
 import com.teamwork.backend.group.dto.GroupResponse;
 import com.teamwork.backend.group.dto.ReceivedInvitationResponse;
 import com.teamwork.backend.group.dto.SentInvitationResponse;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Mời thành viên, xem, chấp nhận và từ chối lời mời (issue #13, FR-05, UC04, UC05). Mọi {@code userId} ở đây là id
- * lấy từ token, không lấy từ dữ liệu frontend gửi lên.
+ * Mời thành viên, xem, chấp nhận và từ chối lời mời (issue #13, FR-05, UC04, UC05); hạn và thu hồi lời mời (issue
+ * #35, UC05 kịch bản 2a). Mọi {@code userId} ở đây là id lấy từ token, không lấy từ dữ liệu frontend gửi lên.
  * <p>
  * Lời mời thuộc về người được mời qua email (PA03 mục 4.2.4): người gọi chỉ thấy và phản hồi được lời mời gửi tới
- * email tài khoản của chính mình.
+ * email tài khoản của chính mình. Lời mời cũng là của nhóm chứ không của riêng người gửi: người gửi bị hạ vai trò hay
+ * bị loại khỏi nhóm thì lời mời vẫn còn hiệu lực, và Trưởng nhóm hiện tại thu hồi được mọi lời mời đang chờ của nhóm.
+ * <p>
+ * Lời mời đang chờ đã tới hạn được đổi sang {@code EXPIRED} khi đọc tới (PA03 mục 4.2.4), không có bộ định thời
+ * riêng.
  */
 @Service
 public class InvitationService {
@@ -48,20 +55,29 @@ public class InvitationService {
 
 	private final Clock clock;
 
+	private final InvitationProperties invitationProperties;
+
+	private final ApplicationEventPublisher events;
+
 	public InvitationService(InvitationRepository invitationRepository, GroupMemberRepository groupMemberRepository,
 			WorkGroupRepository workGroupRepository, UserRepository userRepository,
-			GroupAccessService groupAccessService, Clock clock) {
+			GroupAccessService groupAccessService, Clock clock, InvitationProperties invitationProperties,
+			ApplicationEventPublisher events) {
 		this.invitationRepository = invitationRepository;
 		this.groupMemberRepository = groupMemberRepository;
 		this.workGroupRepository = workGroupRepository;
 		this.userRepository = userRepository;
 		this.groupAccessService = groupAccessService;
 		this.clock = clock;
+		this.invitationProperties = invitationProperties;
+		this.events = events;
 	}
 
 	/**
 	 * Trưởng nhóm mời một người đã có tài khoản vào nhóm (UC04 bước 3 đến 5). Lời mời luôn cho vai trò
-	 * {@code MEMBER}.
+	 * {@code MEMBER} và hết hạn sau {@code INVITATION_TTL} kể từ lúc gửi. Lời mời cũ đang chờ mà đã quá hạn của
+	 * cùng email được đổi sang {@code EXPIRED} trước, nên không chặn việc mời lại. Email mời được gửi sau khi giao
+	 * dịch commit ({@link InvitationEmailListener}).
 	 *
 	 * @throws BusinessException với mã {@code NOT_FOUND} khi nhóm không tồn tại hoặc người gọi không thuộc nhóm; với
 	 * mã {@code FORBIDDEN} khi người gọi không phải Trưởng nhóm; với mã {@link GroupErrorCode#ALREADY_MEMBER} hoặc
@@ -80,13 +96,15 @@ public class InvitationService {
 		if (this.groupMemberRepository.findRole(groupId, invitee.getId()).isPresent()) {
 			throw new BusinessException(GroupErrorCode.ALREADY_MEMBER);
 		}
+		Instant now = Instant.now(this.clock);
+		this.invitationRepository.expirePendingOfInviteeInGroup(groupId, inviteeEmail, now);
 		if (this.invitationRepository.existsByGroupIdAndInviteeEmailAndStatus(groupId, inviteeEmail,
 				InvitationStatus.PENDING)) {
 			throw new BusinessException(GroupErrorCode.INVITATION_ALREADY_PENDING);
 		}
 
 		Invitation invitation = new Invitation(this.workGroupRepository.getReferenceById(groupId),
-				this.userRepository.getReferenceById(userId), inviteeEmail, Instant.now(this.clock));
+				this.userRepository.getReferenceById(userId), inviteeEmail, now, this.invitationProperties.ttl());
 		try {
 			invitation = this.invitationRepository.saveAndFlush(invitation);
 		}
@@ -99,17 +117,20 @@ public class InvitationService {
 			throw new BusinessException(GroupErrorCode.INVITATION_ALREADY_PENDING,
 					GroupErrorCode.INVITATION_ALREADY_PENDING.defaultMessage(), ex);
 		}
+		this.events.publishEvent(new InvitationCreatedEvent(invitation.getId(), invitee.getId()));
 		return SentInvitationResponse.from(invitation);
 	}
 
 	/**
-	 * Các lời mời đang chờ gửi tới email của người gọi, mới nhất đứng đầu (UC05 bước 1 đến 3).
+	 * Các lời mời đang chờ, chưa hết hạn, gửi tới email của người gọi, mới nhất đứng đầu (UC05 bước 1 đến 3). Lời
+	 * mời đã quá hạn được đổi sang {@code EXPIRED} nên không có trong danh sách; vì vậy hàm này có ghi CSDL.
 	 *
 	 * @throws BusinessException với mã {@code UNAUTHORIZED} khi token còn hạn nhưng tài khoản không còn tồn tại
 	 */
-	@Transactional(readOnly = true)
+	@Transactional
 	public List<ReceivedInvitationResponse> getMyInvitations(Long userId) {
 		User caller = findCaller(userId);
+		this.invitationRepository.expirePendingOfInvitee(caller.getEmail(), Instant.now(this.clock));
 		return this.invitationRepository.findPendingByInviteeEmail(caller.getEmail())
 			.stream()
 			.map(ReceivedInvitationResponse::from)
@@ -122,10 +143,11 @@ public class InvitationService {
 	 *
 	 * @return nhóm vừa vào, nhìn từ phía người gọi
 	 * @throws BusinessException với mã {@code NOT_FOUND} khi lời mời không tồn tại hoặc không gửi tới email của
-	 * người gọi; với mã {@link GroupErrorCode#INVITATION_NOT_PENDING} khi lời mời đã được xử lý; với mã
-	 * {@link GroupErrorCode#ALREADY_MEMBER} khi người gọi đã thuộc nhóm
+	 * người gọi; với mã {@link GroupErrorCode#INVITATION_NOT_PENDING} khi lời mời đã được xử lý hoặc đã bị thu hồi;
+	 * với mã {@link GroupErrorCode#ALREADY_MEMBER} khi người gọi đã thuộc nhóm
+	 * @throws InvitationExpiredException khi lời mời đã quá hạn; lời mời được đổi sang {@code EXPIRED}
 	 */
-	@Transactional
+	@Transactional(noRollbackFor = InvitationExpiredException.class)
 	public GroupResponse accept(Long invitationId, Long userId) {
 		User caller = findCaller(userId);
 		Invitation invitation = findPendingInvitationForUpdate(invitationId, caller);
@@ -146,11 +168,47 @@ public class InvitationService {
 	 * Từ chối lời mời; người gọi không vào nhóm (UC05 kịch bản 4a).
 	 *
 	 * @throws BusinessException như {@link #accept}, trừ {@code ALREADY_MEMBER}
+	 * @throws InvitationExpiredException như {@link #accept}
 	 */
-	@Transactional
+	@Transactional(noRollbackFor = InvitationExpiredException.class)
 	public void decline(Long invitationId, Long userId) {
 		User caller = findCaller(userId);
 		findPendingInvitationForUpdate(invitationId, caller).decline();
+	}
+
+	/**
+	 * Các lời mời đang chờ, chưa hết hạn, của nhóm, mới nhất đứng đầu (#35). Chỉ Trưởng nhóm xem được. Lời mời đã
+	 * quá hạn được đổi sang {@code EXPIRED} nên không có trong danh sách.
+	 *
+	 * @throws BusinessException với mã {@code NOT_FOUND} khi nhóm không tồn tại hoặc người gọi không thuộc nhóm; với
+	 * mã {@code FORBIDDEN} khi người gọi không phải Trưởng nhóm
+	 */
+	@Transactional
+	public List<GroupInvitationResponse> getGroupInvitations(Long groupId, Long userId) {
+		this.groupAccessService.requireRole(groupId, userId, GroupRole.LEADER);
+		this.invitationRepository.expirePendingOfGroup(groupId, Instant.now(this.clock));
+		return this.invitationRepository.findPendingByGroupId(groupId)
+			.stream()
+			.map(GroupInvitationResponse::from)
+			.toList();
+	}
+
+	/**
+	 * Trưởng nhóm thu hồi một lời mời đang chờ của nhóm, kể cả lời mời do người khác gửi (#35, UC05 kịch bản 2a).
+	 * Dòng lời mời bị khóa, nên thu hồi và chấp nhận cùng lúc chỉ một thao tác thành công.
+	 *
+	 * @throws BusinessException như {@link #getGroupInvitations}; với mã {@code NOT_FOUND} khi lời mời không tồn tại
+	 * hoặc thuộc nhóm khác; với mã {@link GroupErrorCode#INVITATION_NOT_PENDING} khi lời mời đã được xử lý hoặc đã
+	 * bị thu hồi
+	 * @throws InvitationExpiredException khi lời mời đã quá hạn; lời mời được đổi sang {@code EXPIRED}
+	 */
+	@Transactional(noRollbackFor = InvitationExpiredException.class)
+	public void revoke(Long groupId, Long invitationId, Long userId) {
+		this.groupAccessService.requireRole(groupId, userId, GroupRole.LEADER);
+		Invitation invitation = this.invitationRepository.findByIdAndGroupIdForUpdate(invitationId, groupId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, INVITATION_NOT_FOUND_MESSAGE));
+		requireStillPending(invitation);
+		invitation.revoke();
 	}
 
 	/**
@@ -161,10 +219,28 @@ public class InvitationService {
 		Invitation invitation = this.invitationRepository
 			.findByIdAndInviteeEmailForUpdate(invitationId, caller.getEmail())
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND, INVITATION_NOT_FOUND_MESSAGE));
+		requireStillPending(invitation);
+		return invitation;
+	}
+
+	/**
+	 * Bảo đảm lời mời đã khóa còn đang chờ và chưa hết hạn. Lời mời hết hạn luôn trả {@code INVITATION_EXPIRED}, dù
+	 * đã được đổi sang {@code EXPIRED} từ trước (ví dụ khi một API danh sách đọc tới) hay chưa;
+	 * {@code INVITATION_NOT_PENDING} chỉ dành cho lời mời đã chấp nhận, từ chối hoặc thu hồi. Lời mời quá hạn mà còn
+	 * {@code PENDING} được đổi sang {@code EXPIRED} trước khi ném lỗi; hàm gọi phải khai báo
+	 * {@code noRollbackFor = InvitationExpiredException.class} để thay đổi này được lưu.
+	 */
+	private void requireStillPending(Invitation invitation) {
+		if (invitation.getStatus() == InvitationStatus.EXPIRED) {
+			throw new InvitationExpiredException();
+		}
 		if (!invitation.isPending()) {
 			throw new BusinessException(GroupErrorCode.INVITATION_NOT_PENDING);
 		}
-		return invitation;
+		if (invitation.isExpiredAt(Instant.now(this.clock))) {
+			invitation.expire();
+			throw new InvitationExpiredException();
+		}
 	}
 
 	/** Token còn hạn nhưng tài khoản không còn: trả 401 như {@code GET /api/users/me}. */

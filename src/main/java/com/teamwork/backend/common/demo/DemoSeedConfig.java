@@ -2,6 +2,7 @@ package com.teamwork.backend.common.demo;
 
 import java.time.Clock;
 
+import com.teamwork.backend.config.InvitationProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
@@ -30,14 +31,15 @@ public class DemoSeedConfig {
 	/** {@link ApplicationRunner} chạy khi context đã sẵn sàng, tức là sau khi Flyway chạy xong các migration. */
 	@Configuration(proxyBeanMethods = false)
 	@Profile("demo & !prod")
-	@EnableConfigurationProperties(DemoSeedProperties.class)
+	@EnableConfigurationProperties({ DemoSeedProperties.class, InvitationProperties.class })
 	static class Enabled {
 
 		@Bean
 		DemoSeeder demoSeeder(JdbcClient jdbcClient, PlatformTransactionManager transactionManager,
-				PasswordEncoder passwordEncoder, Clock clock, DemoSeedProperties properties) {
+				PasswordEncoder passwordEncoder, Clock clock, DemoSeedProperties properties,
+				InvitationProperties invitationProperties) {
 			return new DemoSeeder(jdbcClient, new TransactionTemplate(transactionManager), passwordEncoder, clock,
-					properties);
+					properties, invitationProperties.ttl());
 		}
 
 	}
