@@ -1,7 +1,7 @@
 # Hợp đồng API: phân hệ cuộc họp (F4)
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue backend:** #27 Tạo cuộc họp và đề xuất khung giờ, #28 Bình chọn khung giờ họp, #29 Tổng hợp bình chọn và gợi ý khung giờ, #30 Chốt lịch họp chính thức, #31 Xem lịch họp và liên kết họp.
+> **Issue backend:** #27 Tạo cuộc họp và đề xuất khung giờ, #28 Bình chọn khung giờ họp, #29 Tổng hợp bình chọn và gợi ý khung giờ, #30 Chốt lịch họp chính thức, #31 Xem lịch họp và liên kết họp, #40 Cảnh báo cuộc họp trùng lịch.
 > **Issue frontend:** `TeamSync-se/teamsync-frontend` #22–#26.
 > **Use Case:** UC13, UC14, UC15. **Màn hình prototype:** 5.1–5.5.
 > Các quy ước chung (định dạng lỗi, cách gửi token, định dạng thời điểm, phân trang, quyền theo nhóm) nằm ở [conventions.md](conventions.md).
@@ -14,6 +14,8 @@
 | `POST /api/groups/{groupId}/meetings/{meetingId}/votes` | Bình chọn, cập nhật hoặc hủy bình chọn khung giờ | #28 | Có |
 | `GET /api/groups/{groupId}/meetings/{meetingId}/votes` | Tổng hợp bình chọn và gợi ý khung giờ | #29 | Có |
 | `POST /api/groups/{groupId}/meetings/{meetingId}/confirm` | Chốt lịch họp chính thức | #30 | Có |
+| `POST /api/groups/{groupId}/meeting-conflict-checks` | Kiểm tra cảnh báo trùng lịch cho khung giờ dự kiến trước khi tạo cuộc họp | #40 | Có |
+| `GET /api/groups/{groupId}/meetings/{meetingId}/conflicts` | Kiểm tra cảnh báo trùng lịch của cuộc họp hiện có | #40 | Có |
 
 ## 1. Quy tắc chung của phân hệ cuộc họp
 
@@ -31,8 +33,8 @@ Ngoài các mã lỗi chung ở mục 5 của [conventions.md](conventions.md) (
 
 | `code` | HTTP | Khi nào |
 |---|---|---|
-| `INVALID_TIME_SLOT` | 400 | Khi tạo cuộc họp (#27): `startTime >= endTime`, `startTime <= hiện tại`, hoặc có hai khung giờ trùng khớp hoàn toàn cả `startTime` lẫn `endTime` sau khi chuẩn hóa UTC (hai khung giao nhau một phần vẫn hợp lệ). Khi chốt lịch (#30): khung giờ được chọn đã kết thúc (`endTime <= hiện tại`) |
-| `INVALID_PARTICIPANT` | 400 | Có ID trong `invitedUserIds` không tồn tại hoặc không thuộc nhóm `groupId` |
+| `INVALID_TIME_SLOT` | 400 | Khi tạo cuộc họp (#27) hoặc kiểm tra trùng lịch trước khi tạo (#40): `startTime >= endTime`, `startTime <= hiện tại`, hoặc có hai khung giờ trùng khớp hoàn toàn cả `startTime` lẫn `endTime` sau khi chuẩn hóa UTC (hai khung giao nhau một phần vẫn hợp lệ). Khi chốt lịch (#30): khung giờ được chọn đã kết thúc (`endTime <= hiện tại`) |
+| `INVALID_PARTICIPANT` | 400 | Khi tạo cuộc họp (#27) hoặc kiểm tra trùng lịch trước khi tạo (#40): có ID trong `invitedUserIds` không tồn tại hoặc không thuộc nhóm `groupId` |
 | `INVALID_SLOT_SELECTION` | 400 | ID khung giờ gửi lên khi bình chọn (#28) hoặc chốt lịch (#30) không tồn tại hoặc không thuộc cuộc họp `meetingId` |
 | `MEETING_ALREADY_CONFIRMED` | 409 | Gửi bình chọn (#28) hoặc chốt lịch (#30) khi cuộc họp đã ở trạng thái `CONFIRMED` |
 
@@ -507,7 +509,186 @@ Thứ tự kiểm tra: `401` → lỗi body / tham số (`400 BAD_REQUEST`, `400
 | 400 | `INVALID_SLOT_SELECTION` | `confirmedSlotId` không tồn tại hoặc không thuộc cuộc họp `meetingId` | Hiện `detail` |
 | 400 | `INVALID_TIME_SLOT` | Khung giờ được chọn đã kết thúc (`endTime <= hiện tại`) | Hiện `detail` và yêu cầu chọn khung khác |
 
-## 9. Luồng sử dụng phía frontend và phạm vi Milestone 1
+## 9. Kiểm tra cảnh báo trùng lịch trước khi tạo cuộc họp: `POST /api/groups/{groupId}/meeting-conflict-checks`
+
+**Issue:** BE #40 · **Use Case:** UC13 (kịch bản phụ 4a) · **Màn hình:** 5.2
+
+API chỉ đọc nhằm phát hiện và **cảnh báo mềm** khi thành viên được mời hoặc người gọi đã có lịch họp `CONFIRMED` khác trùng giờ trong cùng nhóm. API không tạo cuộc họp, không chặn cứng `POST /api/groups/{groupId}/meetings` (#27) và không làm thay đổi cấu trúc response của các API #27–#31.
+
+### Quy tắc xác định trùng lịch (dùng chung cho mục 9 và mục 10)
+
+- **Giao khung giờ nửa mở:** Hai khung giờ `[startA, endA)` và `[startB, endB)` được tính là trùng khi và chỉ khi `startA < endB` và `startB < endA`. Chạm biên (`endA == startB` hoặc `endB == startA`) **không** trùng.
+- **Nguồn gây trùng:** Chỉ xét các cuộc họp **khác** của **cùng nhóm `groupId`** (QĐ02, QĐ04, NFR-02) ở trạng thái `"CONFIRMED"` và chưa kết thúc (`confirmedEndTime > hiện tại` theo bean `Clock`). Bỏ qua cuộc họp `"VOTING"`, cuộc họp đã kết thúc (`confirmedEndTime <= hiện tại`) và mọi cuộc họp ở nhóm khác (kể cả khi thành viên hoặc người gọi thuộc cả hai nhóm; response không lộ bất kỳ thông tin nào của nhóm khác).
+- **Thành viên bị trùng:** Thành viên `U` (hiện còn thuộc `group_members` của `groupId`) trùng với cuộc họp `M2` khi `U` nằm trong `meeting_participants` của `M2` và khung giờ chính thức của `M2` giao với khung giờ đang xét. Thành viên đã bị loại khỏi nhóm (#14) không còn bị tính trùng.
+- **Cấu trúc và sắp xếp `conflicts`:** Mỗi phần tử trong `conflicts` luôn gồm đủ 5 trường: `user` (`{ id, fullName }`), `conflictingMeetingId`, `conflictingMeetingTitle`, `confirmedStartTime`, `confirmedEndTime` (ISO 8601 UTC `Z`). Sắp xếp ổn định theo thứ tự: `confirmedStartTime` tăng dần, `confirmedEndTime` tăng dần, `user.fullName` tăng dần (chuẩn tiếng Việt như #27), `user.id` tăng dần, `conflictingMeetingId` tăng dần.
+
+### Gửi lên
+
+```json
+{
+  "invitedUserIds": [2, 4],
+  "timeSlots": [
+    {
+      "startTime": "2026-11-28T09:00:00+07:00",
+      "endTime": "2026-11-28T10:30:00+07:00"
+    },
+    {
+      "startTime": "2026-11-28T14:00:00+07:00",
+      "endTime": "2026-11-28T15:00:00+07:00"
+    }
+  ]
+}
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `invitedUserIds` | Không | Mảng số nguyên `number[]`, không chứa phần tử `null`; backend khử trùng lặp và tự bổ sung người gọi (`currentUserId` từ JWT) như #27. Không truyền, `null` hoặc `[]` đều hợp lệ. Mọi ID phải là thành viên hiện tại của nhóm `groupId` |
+| `timeSlots` | Có | Mảng từ 1 đến 20 phần tử `{ startTime, endTime }`, không chứa phần tử `null`; mỗi phần tử bắt buộc có `startTime` và `endTime` đúng chuẩn ISO 8601 có múi giờ hoặc offset; áp dụng cùng quy tắc hợp lệ với #27 (`startTime < endTime`, `startTime > hiện tại`, không có hai khung trùng khít cả `startTime` lẫn `endTime` sau khi chuẩn hóa UTC) |
+
+### Thành công: `200 OK`
+
+```json
+{
+  "hasConflicts": true,
+  "timeSlots": [
+    {
+      "slotIndex": 0,
+      "startTime": "2026-11-28T02:00:00Z",
+      "endTime": "2026-11-28T03:30:00Z",
+      "hasConflict": true,
+      "conflicts": [
+        {
+          "user": { "id": 2, "fullName": "Lê Hoàng An" },
+          "conflictingMeetingId": 8,
+          "conflictingMeetingTitle": "Họp phân chia nhiệm vụ",
+          "confirmedStartTime": "2026-11-28T02:30:00Z",
+          "confirmedEndTime": "2026-11-28T04:00:00Z"
+        }
+      ]
+    },
+    {
+      "slotIndex": 1,
+      "startTime": "2026-11-28T07:00:00Z",
+      "endTime": "2026-11-28T08:00:00Z",
+      "hasConflict": false,
+      "conflicts": []
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Mô tả |
+|---|---|---|
+| `hasConflicts` | `boolean` | `true` nếu có ít nhất một khung giờ trong `timeSlots` có `hasConflict === true` |
+| `timeSlots` | `object[]` | Giữ đúng thứ tự khung giờ gửi lên, đánh số `slotIndex` từ `0` đến `n - 1` |
+| `timeSlots[].slotIndex` | `number` | Chỉ số khung giờ tương ứng trong mảng gửi lên (`0..n-1`) |
+| `timeSlots[].startTime` | `string` | Thời điểm bắt đầu đã chuẩn hóa UTC (`Z`) |
+| `timeSlots[].endTime` | `string` | Thời điểm kết thúc đã chuẩn hóa UTC (`Z`) |
+| `timeSlots[].hasConflict` | `boolean` | `true` nếu `conflicts` không rỗng |
+| `timeSlots[].conflicts` | `object[]` | Danh sách cảnh báo trùng lịch (đủ 5 trường, sắp xếp theo quy tắc dùng chung) |
+
+### Lỗi và thứ tự kiểm tra
+
+Thứ tự kiểm tra: `401` → lỗi body / tham số (`400 BAD_REQUEST`, `400 VALIDATION_ERROR`) → `404` → `400 INVALID_TIME_SLOT` → `400 INVALID_PARTICIPANT`. Gọi sai phương thức HTTP trả `405 METHOD_NOT_ALLOWED`.
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, sai kiểu dữ liệu (`invitedUserIds` chứa chuỗi số/số thực/không phải mảng), chuỗi thời gian sai chuẩn ISO 8601 có múi giờ/offset, hoặc `groupId` không phải số |
+| 400 | `VALIDATION_ERROR` | Vi phạm ràng buộc trường; `errors[].field` có thể là `invitedUserIds[i]`, `timeSlots`, `timeSlots[i]`, `timeSlots[i].startTime`, `timeSlots[i].endTime` |
+| 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm `groupId` |
+| 400 | `INVALID_TIME_SLOT` | `startTime >= endTime`, `startTime <= hiện tại`, hoặc hai khung giờ trùng khớp hoàn toàn cả `startTime` lẫn `endTime` sau khi chuẩn hóa UTC |
+| 400 | `INVALID_PARTICIPANT` | Có ID trong `invitedUserIds` không tồn tại hoặc không thuộc nhóm `groupId` |
+| 405 | `METHOD_NOT_ALLOWED` | Gọi sai phương thức HTTP (chỉ hỗ trợ `POST`) |
+
+## 10. Kiểm tra cảnh báo trùng lịch của cuộc họp hiện có: `GET /api/groups/{groupId}/meetings/{meetingId}/conflicts`
+
+**Issue:** BE #40 · **Use Case:** UC15 (bước 3, kịch bản phụ 3a) · **Màn hình:** 5.3, 5.4, 5.5
+
+API chỉ đọc kiểm tra cảnh báo trùng lịch cho các thành viên trong `meeting_participants` hiện còn thuộc nhóm `groupId`, luôn loại trừ chính `meetingId`, áp dụng cùng quy tắc xác định trùng lịch ở mục 9. Mọi thành viên hiện tại của nhóm (`LEADER` và `MEMBER`, kể cả người không được mời) đều gọi được API này. Không có query hay body.
+
+- **Cuộc họp đang `"VOTING"`:** `timeSlots` trả toàn bộ khung giờ đề xuất sắp xếp theo `startTime` tăng dần, `endTime` tăng dần, `slotId` tăng dần. Khung giờ đã kết thúc (`endTime <= hiện tại`) trả `hasConflict: false, conflicts: []`.
+- **Cuộc họp đã `"CONFIRMED"`:** `timeSlots` chỉ trả đúng 1 phần tử ứng với `confirmedSlotId`. Nếu cuộc họp đã kết thúc (`confirmedEndTime <= hiện tại`), phần tử đó trả `hasConflict: false, conflicts: []`.
+
+### Thành công: `200 OK`
+
+Ví dụ response ở trạng thái `"VOTING"`:
+
+```json
+{
+  "meetingId": 10,
+  "status": "VOTING",
+  "hasConflicts": true,
+  "timeSlots": [
+    {
+      "slotId": 101,
+      "startTime": "2026-11-28T02:00:00Z",
+      "endTime": "2026-11-28T03:00:00Z",
+      "hasConflict": true,
+      "conflicts": [
+        {
+          "user": { "id": 2, "fullName": "Lê Hoàng An" },
+          "conflictingMeetingId": 8,
+          "conflictingMeetingTitle": "Họp phân chia nhiệm vụ",
+          "confirmedStartTime": "2026-11-28T02:30:00Z",
+          "confirmedEndTime": "2026-11-28T04:00:00Z"
+        }
+      ]
+    },
+    {
+      "slotId": 102,
+      "startTime": "2026-11-28T07:00:00Z",
+      "endTime": "2026-11-28T08:00:00Z",
+      "hasConflict": false,
+      "conflicts": []
+    }
+  ]
+}
+```
+
+Ví dụ response ở trạng thái `"CONFIRMED"`:
+
+```json
+{
+  "meetingId": 10,
+  "status": "CONFIRMED",
+  "hasConflicts": false,
+  "timeSlots": [
+    {
+      "slotId": 102,
+      "startTime": "2026-11-28T07:00:00Z",
+      "endTime": "2026-11-28T08:00:00Z",
+      "hasConflict": false,
+      "conflicts": []
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Mô tả |
+|---|---|---|
+| `meetingId` | `number` | ID cuộc họp đang kiểm tra |
+| `status` | `"VOTING" \| "CONFIRMED"` | Trạng thái hiện tại của cuộc họp |
+| `hasConflicts` | `boolean` | `true` nếu có ít nhất một khung giờ trong `timeSlots` có `hasConflict === true` |
+| `timeSlots` | `object[]` | Toàn bộ khung giờ đề xuất (khi `VOTING`) hoặc duy nhất khung `confirmedSlotId` (khi `CONFIRMED`) |
+| `timeSlots[].slotId` | `number` | ID khung giờ |
+| `timeSlots[].startTime` | `string` | Thời điểm bắt đầu (UTC `Z`) |
+| `timeSlots[].endTime` | `string` | Thời điểm kết thúc (UTC `Z`) |
+| `timeSlots[].hasConflict` | `boolean` | `true` nếu `conflicts` không rỗng |
+| `timeSlots[].conflicts` | `object[]` | Danh sách cảnh báo trùng lịch (đủ 5 trường, sắp xếp theo quy tắc dùng chung ở mục 9) |
+
+### Lỗi và thứ tự kiểm tra
+
+Thứ tự kiểm tra: `401` → lỗi tham số (`400 BAD_REQUEST`) → `404`. Gọi sai phương thức HTTP trả `405 METHOD_NOT_ALLOWED`.
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn |
+| 400 | `BAD_REQUEST` | `groupId` hoặc `meetingId` không phải số |
+| 404 | `NOT_FOUND` | Người gọi không thuộc nhóm `groupId`, hoặc `meetingId` không tồn tại / không thuộc nhóm `groupId` |
+| 405 | `METHOD_NOT_ALLOWED` | Gọi sai phương thức HTTP (chỉ hỗ trợ `GET`) |
+
+## 11. Luồng sử dụng phía frontend và phạm vi
 
 ### Luồng màn hình
 
@@ -517,9 +698,9 @@ Thứ tự kiểm tra: `401` → lỗi body / tham số (`400 BAD_REQUEST`, `400
    - Dựa vào `status`, `isInvited` và `hasMyVote` để hiển thị nút `"Bình chọn ngay"` / `"Chi tiết"` và nhãn `"x/y thành viên đã biểu quyết"`.
 2. **Tạo cuộc họp mới (màn hình 5.2 — `/groups/[groupId]/meetings/new`):**
    - Tải danh sách thành viên nhóm (từ API thành viên nhóm) để chọn `invitedUserIds`.
-   - Với mỗi khung giờ, người dùng chọn 1 ngày và giờ bắt đầu / kết thúc trong ngày đó theo giờ Việt Nam (`+07:00`); client ghép thành chuỗi ISO 8601 gửi qua `POST /api/groups/{groupId}/meetings`. Thành công (`201`) chuyển tới `/groups/[groupId]/meetings/[meetingId]`.
+   - Với mỗi khung giờ, người dùng chọn 1 ngày và giờ bắt đầu / kết thúc trong ngày đó theo giờ Việt Nam (`+07:00`); có thể gọi `POST /api/groups/{groupId}/meeting-conflict-checks` (#40) để hiển thị cảnh báo mềm trùng lịch trước khi gửi `POST /api/groups/{groupId}/meetings`. Thành công (`201`) chuyển tới `/groups/[groupId]/meetings/[meetingId]`.
 3. **Chi tiết, bình chọn, kết quả và chốt lịch (màn hình 5.3, 5.4, 5.5 — `/groups/[groupId]/meetings/[meetingId]`):**
-   - Gọi song song `GET /api/groups/{groupId}/meetings/{meetingId}` và `GET /api/groups/{groupId}/meetings/{meetingId}/votes`.
+   - Gọi song song `GET /api/groups/{groupId}/meetings/{meetingId}` và `GET /api/groups/{groupId}/meetings/{meetingId}/votes`, và có thể gọi thêm `GET /api/groups/{groupId}/meetings/{meetingId}/conflicts` (#40) để hiển thị cảnh báo trùng lịch mềm cho từng khung giờ (hoặc khung giờ đã chốt ở 5.5).
    - Nếu `status === "VOTING"`:
      - Thành viên có `isInvited === true` thấy phần bình chọn (5.3), khởi tạo checkbox từ `mySelectedSlotIds`, gửi qua `POST .../votes` (khi lưu gọi lại `GET .../votes` để cập nhật tổng hợp).
      - Hiển thị bảng/ma trận kết quả và thẻ đề xuất theo `timeSlots[].isSuggested` kèm ghi chú đây chỉ là đề xuất (5.4).
@@ -531,4 +712,4 @@ Thứ tự kiểm tra: `401` → lỗi body / tham số (`400 BAD_REQUEST`, `400
 - Ô tìm kiếm cuộc họp và 3 thẻ thống kê tổng hợp trên đầu trang ở prototype 5.1.
 - Hạn chót bình chọn ở prototype 5.3.
 - Khối `"Tài liệu chuẩn bị"` và các nút `"Chia sẻ"`, `"Lưu lịch"` ở prototype 5.5.
-- Hủy cuộc họp, cảnh báo trùng lịch (#40) và gửi email thông báo (#34) — thuộc Milestone 3 (`[N]`).
+- Hủy cuộc họp và gửi email thông báo (#34) — cảnh báo trùng lịch (#40) đã được bổ sung ở mục 9 và mục 10.
