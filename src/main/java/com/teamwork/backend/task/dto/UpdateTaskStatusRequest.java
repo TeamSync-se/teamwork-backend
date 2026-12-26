@@ -1,6 +1,7 @@
 package com.teamwork.backend.task.dto;
 
 import com.teamwork.backend.task.TaskStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -14,6 +15,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  */
 public record UpdateTaskStatusRequest(
 		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
+		@Schema(allowableValues = { "TODO", "IN_PROGRESS", "DONE" })
 		@NotNull(message = "Trạng thái không được để trống")
 		@Pattern(regexp = "TODO|IN_PROGRESS|DONE",
 				message = "Trạng thái phải là một trong các giá trị TODO, IN_PROGRESS, DONE")

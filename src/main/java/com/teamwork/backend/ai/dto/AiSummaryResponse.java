@@ -2,6 +2,7 @@ package com.teamwork.backend.ai.dto;
 
 import java.time.Instant;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.teamwork.backend.ai.SummarySourceType;
 import com.teamwork.backend.thread.ThreadTargetType;
 
@@ -19,6 +20,6 @@ import com.teamwork.backend.thread.ThreadTargetType;
  * @param generatedAt thời điểm backend nhận được bản tóm tắt
  */
 public record AiSummaryResponse(String summary, String disclaimer, SummarySourceType sourceType,
-		ThreadTargetType targetType,
-		Long targetId, int messageCount, Instant fromMessageAt, Instant toMessageAt, Instant generatedAt) {
+		@Schema(nullable = true) ThreadTargetType targetType,
+		@Schema(types = { "integer", "null" }, format = "int64") Long targetId, int messageCount, Instant fromMessageAt, Instant toMessageAt, Instant generatedAt) {
 }

@@ -2,6 +2,8 @@ package com.teamwork.backend.task.dto;
 
 import java.time.LocalDate;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
@@ -11,11 +13,14 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 @JsonDeserialize(using = UpdateTaskRequestDeserializer.class)
 @ValidUpdateTaskRequest
 public record UpdateTaskRequest(
-		boolean titleProvided,
+		@Schema(hidden = true) boolean titleProvided,
+		@Schema(minLength = 1, maxLength = 255, description = "Bỏ khoảng trắng hai đầu; nếu gửi phải là chuỗi có nội dung.")
 		String title,
-		boolean descriptionProvided,
+		@Schema(hidden = true) boolean descriptionProvided,
+		@Schema(types = { "string", "null" }, description = "Null hoặc chỉ có khoảng trắng sẽ xóa mô tả.")
 		String description,
-		boolean dueDateProvided,
+		@Schema(hidden = true) boolean dueDateProvided,
+		@Schema(format = "date", description = "Nếu gửi, ngày phải từ hôm nay theo giờ Việt Nam trở đi.")
 		LocalDate dueDate) {
 
 	public UpdateTaskRequest {

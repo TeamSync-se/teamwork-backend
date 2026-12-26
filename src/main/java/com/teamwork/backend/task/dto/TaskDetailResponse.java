@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.teamwork.backend.task.TaskStatus;
 
 /**
@@ -13,7 +14,7 @@ public record TaskDetailResponse(
 		Long id,
 		Long groupId,
 		String title,
-		String description,
+		@Schema(types = { "string", "null" }) String description,
 		TaskStatus status,
 		@JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd")
 		LocalDate dueDate,
