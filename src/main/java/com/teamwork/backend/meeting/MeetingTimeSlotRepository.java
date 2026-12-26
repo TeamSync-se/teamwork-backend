@@ -2,12 +2,15 @@ package com.teamwork.backend.meeting;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface MeetingTimeSlotRepository extends JpaRepository<MeetingTimeSlot, Long> {
+
+	Optional<MeetingTimeSlot> findByIdAndMeetingId(Long id, Long meetingId);
 
 	List<MeetingTimeSlot> findByMeetingIdOrderByStartTimeAscEndTimeAscIdAsc(Long meetingId);
 

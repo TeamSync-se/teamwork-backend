@@ -234,6 +234,107 @@ class MeetingDtoValidationTests {
 		}
 	}
 
+	@Test
+	void checkMeetingConflictsRequestValidatesFieldsAndStrictJsonTypes() {
+		assertNoViolations(new CheckMeetingConflictsRequest(null, List.of(VALID_SLOT)));
+		assertNoViolations(new CheckMeetingConflictsRequest(List.of(), List.of(VALID_SLOT)));
+		assertNoViolations(new CheckMeetingConflictsRequest(List.of(2L, 3L), List.of(VALID_SLOT)));
+		List<TimeSlotRequest> twentySlots = IntStream.range(0, 20).mapToObj((i) -> VALID_SLOT).toList();
+		assertNoViolations(new CheckMeetingConflictsRequest(List.of(2L), twentySlots));
+
+		assertSingleViolation(new CheckMeetingConflictsRequest(Arrays.asList(2L, null), List.of(VALID_SLOT)),
+				"invitedUserIds[1]", "ID thành viên được mời không được để trống");
+		assertSingleViolation(new CheckMeetingConflictsRequest(null, null),
+				"timeSlots", "Phải cung cấp ít nhất 1 khung giờ cần kiểm tra");
+		assertSingleViolation(new CheckMeetingConflictsRequest(null, List.of()),
+				"timeSlots", "Phải cung cấp ít nhất 1 khung giờ cần kiểm tra");
+		List<TimeSlotRequest> twentyOneSlots = IntStream.range(0, 21).mapToObj((i) -> VALID_SLOT).toList();
+		assertSingleViolation(new CheckMeetingConflictsRequest(null, twentyOneSlots),
+				"timeSlots", "Tối đa 20 khung giờ cần kiểm tra");
+		assertSingleViolation(new CheckMeetingConflictsRequest(null, Arrays.asList((TimeSlotRequest) null)),
+				"timeSlots[0]", "Khung giờ cần kiểm tra không được để trống");
+		assertSingleViolation(
+				new CheckMeetingConflictsRequest(null,
+						List.of(new TimeSlotRequest(null, OffsetDateTime.parse("2026-11-28T10:00:00Z")))),
+				"timeSlots[0].startTime", "Thời gian bắt đầu không được để trống");
+		assertSingleViolation(
+				new CheckMeetingConflictsRequest(null,
+						List.of(new TimeSlotRequest(OffsetDateTime.parse("2026-11-28T09:00:00Z"), null))),
+				"timeSlots[0].endTime", "Thời gian kết thúc không được để trống");
+
+		CheckMeetingConflictsRequest parsedValid = JSON_MAPPER.readValue("""
+				{
+				  "invitedUserIds": [2, 3],
+				  "timeSlots": [
+				    { "startTime": "2026-11-28T09:00:00+07:00", "endTime": "2026-11-28T10:00:00+07:00" }
+				  ]
+				}
+				""", CheckMeetingConflictsRequest.class);
+		assertThat(parsedValid.invitedUserIds()).containsExactly(2L, 3L);
+		assertThat(parsedValid.timeSlots()).hasSize(1);
+		assertNoViolations(parsedValid);
+
+		CheckMeetingConflictsRequest parsedWithNullId = JSON_MAPPER.readValue("""
+				{
+				  "invitedUserIds": [2, null],
+				  "timeSlots": [
+				    { "startTime": "2026-11-28T09:00:00Z", "endTime": "2026-11-28T10:00:00Z" }
+				  ]
+				}
+				""", CheckMeetingConflictsRequest.class);
+		assertSingleViolation(parsedWithNullId, "invitedUserIds[1]", "ID thành viên được mời không được để trống");
+
+		for (String badJson : List.of(
+				"{\"invitedUserIds\":[\"2\"],\"timeSlots\":[{\"startTime\":\"2026-11-28T09:00:00Z\",\"endTime\":\"2026-11-28T10:00:00Z\"}]}",
+				"{\"invitedUserIds\":[2.5],\"timeSlots\":[{\"startTime\":\"2026-11-28T09:00:00Z\",\"endTime\":\"2026-11-28T10:00:00Z\"}]}",
+				"{\"invitedUserIds\":2,\"timeSlots\":[{\"startTime\":\"2026-11-28T09:00:00Z\",\"endTime\":\"2026-11-28T10:00:00Z\"}]}",
+				"{\"invitedUserIds\":[\"abc\"],\"timeSlots\":[{\"startTime\":\"2026-11-28T09:00:00Z\",\"endTime\":\"2026-11-28T10:00:00Z\"}]}",
+				"{\"timeSlots\":[{\"startTime\":\"2026-11-28T09:00:00\",\"endTime\":\"2026-11-28T10:00:00\"}]}",
+				"{\"timeSlots\":[{\"startTime\":1890000000,\"endTime\":1890003600}]}")) {
+			assertThatThrownBy(() -> JSON_MAPPER.readValue(badJson, CheckMeetingConflictsRequest.class))
+				.isInstanceOf(RuntimeException.class);
+		}
+	}
+
+	@Test
+	void conflictResponsesSerializeExactFieldNames() {
+		MeetingConflictItemResponse item = new MeetingConflictItemResponse(
+				new MeetingUserSummaryResponse(2L, "Lê Hoàng An"), 8L, "Họp phân chia nhiệm vụ",
+				Instant.parse("2026-11-28T02:30:00Z"), Instant.parse("2026-11-28T04:00:00Z"));
+		MeetingConflictCheckResponse checkResponse = new MeetingConflictCheckResponse(true,
+				List.of(new MeetingConflictCheckSlotResponse(0, Instant.parse("2026-11-28T02:00:00Z"),
+						Instant.parse("2026-11-28T03:00:00Z"), true, List.of(item))));
+		JsonNode checkTree = JSON_MAPPER.readTree(JSON_MAPPER.writeValueAsString(checkResponse));
+		assertThat(checkTree.size()).isEqualTo(2);
+		assertThat(checkTree.get("hasConflicts").asBoolean()).isTrue();
+		JsonNode checkSlot = checkTree.get("timeSlots").get(0);
+		assertThat(checkSlot.size()).isEqualTo(5);
+		assertThat(checkSlot.get("slotIndex").asInt()).isZero();
+		assertThat(checkSlot.get("hasConflict").asBoolean()).isTrue();
+		JsonNode checkItem = checkSlot.get("conflicts").get(0);
+		assertThat(checkItem.size()).isEqualTo(5);
+		assertThat(checkItem.get("user").get("id").asLong()).isEqualTo(2L);
+		assertThat(checkItem.get("user").get("fullName").asString()).isEqualTo("Lê Hoàng An");
+		assertThat(checkItem.get("conflictingMeetingId").asLong()).isEqualTo(8L);
+		assertThat(checkItem.get("conflictingMeetingTitle").asString()).isEqualTo("Họp phân chia nhiệm vụ");
+		assertThat(checkItem.get("confirmedStartTime").asString()).isEqualTo("2026-11-28T02:30:00Z");
+		assertThat(checkItem.get("confirmedEndTime").asString()).isEqualTo("2026-11-28T04:00:00Z");
+
+		MeetingConflictsResponse existingResponse = new MeetingConflictsResponse(10L, MeetingStatus.VOTING, true,
+				List.of(new MeetingConflictSlotResponse(101L, Instant.parse("2026-11-28T02:00:00Z"),
+						Instant.parse("2026-11-28T03:00:00Z"), true, List.of(item))));
+		JsonNode existingTree = JSON_MAPPER.readTree(JSON_MAPPER.writeValueAsString(existingResponse));
+		assertThat(existingTree.size()).isEqualTo(4);
+		assertThat(existingTree.get("meetingId").asLong()).isEqualTo(10L);
+		assertThat(existingTree.get("status").asString()).isEqualTo("VOTING");
+		assertThat(existingTree.get("hasConflicts").asBoolean()).isTrue();
+		JsonNode existingSlot = existingTree.get("timeSlots").get(0);
+		assertThat(existingSlot.size()).isEqualTo(5);
+		assertThat(existingSlot.get("slotId").asLong()).isEqualTo(101L);
+		assertThat(existingSlot.get("hasConflict").asBoolean()).isTrue();
+		assertThat(existingSlot.get("conflicts").size()).isEqualTo(1);
+	}
+
 	private static <T> void assertNoViolations(T target) {
 		BeanPropertyBindingResult errors = new BeanPropertyBindingResult(target, target.getClass().getSimpleName());
 		validator.validate(target, errors);
