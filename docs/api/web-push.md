@@ -1,6 +1,6 @@
 # Hợp đồng API Web Push trên trình duyệt
 
-> **Trạng thái:** Bản nháp để frontend và backend đối chiếu trước khi triển khai. Hợp đồng có hiệu lực khi được merge vào `main`.
+> **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo [mục 8 của quy ước API chung](conventions.md#8-thay-đổi-hợp-đồng).
 >
 > **Phạm vi:** [BE #39](https://github.com/TeamSync-se/teamwork-backend/issues/39), FR-16, UC12 và PA02 mục 3.1. Web Push bổ sung một kênh gửi cho thông báo đã lưu theo [hợp đồng #26](notifications.md).
 
@@ -69,7 +69,7 @@ Frontend lưu `id` qua tải lại trang, theo tài khoản đăng nhập và sc
 
 Khi người dùng tắt nhận thông báo hoặc đăng xuất, frontend thực hiện các bước sau:
 
-1. Nếu còn JWT và có ID đã lưu cho đúng tài khoản và scope, gọi `DELETE`. Khi nhận `204` hoặc `404`, xóa ID đã lưu. Với lỗi khác, có thể giữ ID dưới đúng tài khoản và scope để thử hủy lại khi người đó có phiên hợp lệ. Chỉ xóa token không hủy Web Push.
+1. Nếu còn JWT và có ID đã lưu cho đúng tài khoản và scope, gọi `DELETE`. Khi nhận `204` hoặc `404`, xóa ID đã lưu. Với lỗi khác, có thể giữ ID dưới đúng tài khoản và scope để thử hủy lại khi người đó có phiên hợp lệ. Backend không tự nhận biết khi frontend xóa token. Chỉ xóa token không hủy Web Push.
 2. Hủy subscription trong trình duyệt kể cả khi thiếu ID, JWT đã hết hạn hoặc `DELETE` gặp lỗi. Nếu thao tác hủy báo lỗi hoặc trả `false`, đọc lại `getSubscription()` để xác định trình duyệt còn subscription hay đã hủy. Nếu subscription còn tồn tại, báo chưa hủy được ở trình duyệt.
 3. Nếu mất ID, xử lý bằng cách hủy ở trình duyệt ngay cả khi Web Push đang tắt. Không gọi `POST` để tạo đăng ký chỉ nhằm lấy lại ID đem đi hủy. Nếu chưa xác nhận được việc xóa phía backend, bản ghi có thể còn trong CSDL cho tới khi backend nhận phản hồi cho biết endpoint hết hiệu lực ở mục 5.
 
@@ -119,7 +119,7 @@ Sau khi thông báo commit, backend đưa việc gửi vào hàng chờ có gi�
 
 Quy tắc FCM chỉ áp dụng cho hostname chính xác `fcm.googleapis.com`. Quy tắc WNS chỉ áp dụng cho hostname khớp `*.notify.windows.com`. Hostname khác được thêm vào allowlist có thể được phép gửi, nhưng không kế thừa quy tắc xóa của FCM hoặc WNS. Muốn dọn thêm bằng `410` của WNS hoặc phản hồi của nhà cung cấp khác, cần xác minh tín hiệu hết hạn và bổ sung quy tắc kèm ca kiểm thử. Xem [mã phản hồi WNS](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/push-request-response-headers#response-codes) và [RFC 8030 mục 7.3](https://www.rfc-editor.org/rfc/rfc8030.html#section-7.3).
 
-Thông báo đang truyền hoặc đã được dịch vụ Push nhận có thể đến sau khi hủy đăng ký, đăng xuất hoặc mất quyền nhóm. TTL giới hạn thời gian giữ thông báo tại dịch vụ Push. REST vẫn là nguồn đồng bộ khi người dùng trở lại ứng dụng. Xem [RFC 8030 về TTL và thời hạn subscription](https://www.rfc-editor.org/rfc/rfc8030.html#section-5.2).
+Thông báo đang truyền hoặc đã được dịch vụ Push nhận có thể đến sau khi hủy đăng ký, đăng xuất hoặc mất quyền nhóm. Backend không cam kết thu hồi thông báo đã chuyển sang dịch vụ Push hoặc đã hiển thị trên thiết bị. TTL giới hạn thời gian giữ thông báo tại dịch vụ Push. REST vẫn là nguồn đồng bộ khi người dùng trở lại ứng dụng. Xem [RFC 8030 về TTL và thời hạn subscription](https://www.rfc-editor.org/rfc/rfc8030.html#section-5.2).
 
 ## 6. Cấu hình backend
 
@@ -149,6 +149,6 @@ Khi bật, cấu hình thiếu hoặc không hợp lệ làm ứng dụng báo l
    | Hủy đúng chủ, hủy lặp và hủy khi Web Push đang tắt | Lần đầu `204`, lần lặp lại `404 NOT_FOUND`. Xóa vẫn hoạt động khi tắt. Subscription của thiết bị khác vẫn còn. |
    | Hostname trong allowlist nhưng đích kết nối thực tế không phải địa chỉ công khai. Hoặc dịch vụ hợp lệ trả redirect. | Không gửi đến đích bị chặn. Không theo redirect. Kiểm chứng bằng dịch vụ và dữ liệu mạng giả lập. |
    | Phản hồi hết hiệu lực đến sau khi người dùng cập nhật hoặc đăng ký lại | Chỉ dọn đúng phiên bản đã gửi. Bản đăng ký mới vẫn còn. |
-   | FCM trả `410`, WNS trả `404`/`410` hoặc hostname chỉ có trong allowlist trả `404` | Dọn đúng bản ghi đối với FCM `410` và WNS `404`. Giữ bản ghi khi WNS trả `410` hoặc hostname bổ sung trả `404`. |
+   | FCM trả `404`/`410`, WNS trả `404`/`410` hoặc hostname chỉ có trong allowlist trả `404` | Dọn đúng bản ghi đối với FCM `404`/`410` và WNS `404`. Giữ bản ghi khi WNS trả `410` hoặc hostname bổ sung trả `404`. |
 
 3. Khi có phần tích hợp FE, kiểm chứng trên Chrome và Edge máy tính bằng tài khoản thử và dữ liệu giả. Các ca gồm cho phép, nhận Push, mở đúng đích, tắt sau khi tải lại trang, tắt khi đã mất ID và backend đang tắt, đăng xuất khi JWT hết hạn và đổi tài khoản gặp `409`. Xác nhận FE không lấy ID của tài khoản cũ để hủy cho tài khoản mới. Ghi riêng kết quả backend gửi tới dịch vụ Push và kết quả thiết bị thực sự hiển thị.
