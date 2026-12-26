@@ -45,7 +45,9 @@ public class MeetingController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	@Operation(summary = "Tạo cuộc họp và đề xuất khung giờ",
-			description = "Người tạo tự động tham dự. Mỗi khung giờ phải bắt đầu trong tương lai, kết thúc sau lúc bắt đầu và không chồng lấn.")
+			description = "Người tạo tự động tham dự. Mỗi khung giờ phải bắt đầu trong tương lai và kết thúc sau lúc bắt đầu. "
+					+ "Hai khung trùng cả thời điểm bắt đầu và kết thúc sau khi chuẩn hóa UTC đến microgiây bị từ chối. "
+					+ "Các khung giờ giao nhau một phần vẫn hợp lệ.")
 	@ApiResponse(responseCode = "400",
 			description = "BAD_REQUEST nếu JSON hoặc ID sai kiểu; VALIDATION_ERROR nếu vi phạm giới hạn trường; INVALID_TIME_SLOT nếu"
 					+ " giờ sai; INVALID_PARTICIPANT nếu người tham dự không thuộc nhóm.")

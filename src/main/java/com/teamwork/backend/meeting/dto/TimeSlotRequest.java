@@ -11,6 +11,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  * Một khung giờ đề xuất gửi lên khi tạo cuộc họp (#27).
  */
 public record TimeSlotRequest(
+		@Schema(description = "ISO 8601 có múi giờ hoặc offset; phải nằm trong tương lai.")
 		@NotNull(message = "Thời gian bắt đầu không được để trống")
 		@JsonDeserialize(using = IsoOffsetDateTimeDeserializer.class)
 		OffsetDateTime startTime,

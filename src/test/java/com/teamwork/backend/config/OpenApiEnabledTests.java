@@ -170,6 +170,49 @@ class OpenApiEnabledTests {
 		checkPatch("UpdateTaskRequest", TASK, "title", "description", "dueDate");
 		assertThat(schema("UpdateTaskRequest").at("/properties/dueDate/format").asString()).isEqualTo("date");
 		assertThat(schema("UpdateTaskRequest").at("/properties/title/maxLength").asInt()).isEqualTo(255);
+		JsonNode dueDateExample = operation(TASK, "patch").at("/requestBody/content/application~1json/examples")
+			.path("dueDate null bị từ chối").path("value");
+		assertThat(dueDateExample.path("dueDate").isNull()).isTrue();
+		var validator = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+			.getSchema(schema("UpdateTaskRequest").toString(), InputFormat.JSON);
+		assertThat(validator.validate(dueDateExample.toString(), InputFormat.JSON)).isNotEmpty();
+	}
+
+	@Test
+	void documentsMeetingSlotRulesAndDashboardTaskStatuses() {
+		assertThat(operation(GROUP + "/meetings", "post").path("description").asString())
+			.contains("trùng cả thời điểm bắt đầu và kết thúc", "chuẩn hóa UTC", "giao nhau một phần vẫn hợp lệ");
+		JsonNode startTime = schema("TimeSlotRequest").at("/properties/startTime");
+		assertThat(startTime.path("format").asString()).isEqualTo("date-time");
+		assertThat(startTime.path("description").asString()).contains("múi giờ hoặc offset", "tương lai");
+		assertThat(schema("DashboardTaskResponse").at("/properties/status/enum").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("TODO", "IN_PROGRESS");
+	}
+
+	@Test
+	void documentsInvitationExpiryListAndRevocation() {
+		JsonNode invitations = operation(GROUP + "/invitations", "get");
+		assertThat(invitations.at("/responses/200/content/application~1json/schema/items/$ref").asString())
+			.isEqualTo("#/components/schemas/GroupInvitationResponse");
+		assertThat(invitations.at("/responses/403/description").asString()).contains("FORBIDDEN");
+		JsonNode revoke = operation(GROUP + "/invitations/{invitationId}/revoke", "post");
+		assertThat(revoke.has("requestBody")).isFalse();
+		assertThat(revoke.at("/responses/204").isObject()).isTrue();
+		assertThat(revoke.at("/responses/403/description").asString()).contains("FORBIDDEN");
+		for (JsonNode action : List.of(revoke, operation("/api/invitations/{invitationId}/accept", "post"),
+				operation("/api/invitations/{invitationId}/decline", "post"))) {
+			assertThat(action.at("/responses/409/description").asString())
+				.contains("INVITATION_NOT_PENDING", "INVITATION_EXPIRED");
+			assertThat(action.at("/responses/409/content/application~1problem+json/schema/$ref").asString())
+				.isEqualTo("#/components/schemas/ApiProblem");
+		}
+		for (String type : List.of("GroupInvitationResponse", "ReceivedInvitationResponse", "SentInvitationResponse")) {
+			assertThat(schema(type).at("/properties/expiresAt/format").asString()).as(type).isEqualTo("date-time");
+		}
+		assertThat(schema("GroupInvitationResponse").at("/properties/role/enum").valueStream().map(JsonNode::asString))
+			.containsExactly("MEMBER");
+		assertThat(schema("SentInvitationResponse").at("/properties/status/enum").valueStream().map(JsonNode::asString))
+			.containsExactly("PENDING");
 	}
 
 	@Test
