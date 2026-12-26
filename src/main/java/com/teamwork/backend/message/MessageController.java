@@ -39,8 +39,9 @@ public class MessageController {
 	public PageResponse<MessageResponse> list(@PathVariable Long groupId, @CurrentUserId Long userId,
 			@RequestParam(defaultValue = "0") @Min(value = 0, message = "Số trang không được nhỏ hơn 0") int page,
 			@RequestParam(defaultValue = "20") @Min(value = 1, message = "Số tin nhắn mỗi trang phải từ 1 đến 100")
-			@Max(value = 100, message = "Số tin nhắn mỗi trang phải từ 1 đến 100") int size) {
-		return this.service.list(groupId, userId, page, size);
+			@Max(value = 100, message = "Số tin nhắn mỗi trang phải từ 1 đến 100") int size,
+			@RequestParam(required = false) String q) {
+		return this.service.list(groupId, userId, page, size, q);
 	}
 
 }

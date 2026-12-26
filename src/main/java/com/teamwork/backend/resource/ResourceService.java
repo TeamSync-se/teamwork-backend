@@ -8,6 +8,7 @@ import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.error.BusinessException;
 import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.common.search.SearchQuery;
 import com.teamwork.backend.resource.dto.ResourceDownloadUrlResponse;
 import com.teamwork.backend.resource.dto.ResourceResponse;
 import com.teamwork.backend.user.User;
@@ -84,8 +85,8 @@ public class ResourceService {
 	 */
 	@Transactional(readOnly = true)
 	public PageResponse<ResourceResponse> list(Long groupId, Long userId, int page, int size, String query) {
+		String fileName = SearchQuery.normalize(query);
 		this.access.requireMember(groupId, userId);
-		String fileName = query == null ? "" : query.strip();
 		Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
 		if (pageable.getOffset() > Integer.MAX_VALUE) {
 			// JPA không nhận vị trí bắt đầu vượt kiểu int. Không nhóm nào có nhiều tài nguyên đến vậy, nên trang
