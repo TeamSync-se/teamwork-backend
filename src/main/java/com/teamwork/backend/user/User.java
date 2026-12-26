@@ -78,6 +78,11 @@ public class User {
 		this.fullName = fullName;
 	}
 
+	/** {@code passwordHash} phải là mã băm của {@code PasswordEncoder}, không phải mật khẩu gốc. */
+	public void changePasswordHash(String passwordHash) {
+		this.passwordHash = passwordHash;
+	}
+
 	public Long getId() {
 		return this.id;
 	}

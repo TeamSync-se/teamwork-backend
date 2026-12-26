@@ -1,7 +1,9 @@
 package com.teamwork.backend.config;
 
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 
+import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -33,6 +35,23 @@ public record JwtProperties(String secret) {
 
 	SecretKey secretKey() {
 		return new SecretKeySpec(this.secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+	}
+
+	/**
+	 * Khóa riêng cho một loại token khác token đăng nhập, dẫn xuất từ {@code JWT_SECRET}. Token ký bằng khóa này không
+	 * qua được bước kiểm tra chữ ký của token đăng nhập, và ngược lại.
+	 *
+	 * @param purpose tên cố định của loại token; mỗi tên cho một khóa khác nhau
+	 */
+	public SecretKey derivedKey(String purpose) {
+		try {
+			Mac mac = Mac.getInstance("HmacSHA256");
+			mac.init(secretKey());
+			return new SecretKeySpec(mac.doFinal(purpose.getBytes(StandardCharsets.UTF_8)), "HmacSHA256");
+		}
+		catch (GeneralSecurityException ex) {
+			throw new IllegalStateException("Không tạo được khóa ký token", ex);
+		}
 	}
 
 	/** Không đưa khóa vào log, kể cả khi Spring in cấu hình lúc khởi động lỗi. */

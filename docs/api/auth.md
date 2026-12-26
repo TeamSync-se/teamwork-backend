@@ -1,7 +1,7 @@
 # Hợp đồng API: đăng ký, đăng nhập và thông tin cá nhân
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue:** #8 Đăng ký, #9 Đăng nhập, #10 Thông tin cá nhân. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký, 1.3 Thông tin cá nhân, 1.4 Chỉnh sửa thông tin cá nhân.
+> **Issue:** #8 Đăng ký, #9 Đăng nhập, #10 Thông tin cá nhân, #36 Đổi mật khẩu và quên mật khẩu. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký, 1.3 Thông tin cá nhân, 1.4 Chỉnh sửa thông tin cá nhân. Đổi mật khẩu và quên mật khẩu (FR-03) chưa có màn hình trong prototype.
 > Các quy ước chung (định dạng lỗi, cách gửi token, định dạng thời điểm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Cần đăng nhập |
@@ -10,6 +10,9 @@
 | `POST /api/auth/login` | Đăng nhập, nhận token | Không |
 | `GET /api/users/me` | Lấy thông tin người đang đăng nhập | Có |
 | `PATCH /api/users/me` | Sửa họ tên của người đang đăng nhập | Có |
+| `PUT /api/users/me/password` | Đổi mật khẩu của người đang đăng nhập | Có |
+| `POST /api/auth/forgot-password` | Yêu cầu gửi email đặt lại mật khẩu | Không |
+| `POST /api/auth/reset-password` | Đặt mật khẩu mới bằng token trong email | Không |
 
 ## 1. Đăng ký: `POST /api/auth/register`
 
@@ -129,7 +132,7 @@ Sai email và sai mật khẩu trả **cùng một** thông điệp, để ngư�
 
 ## 3. Thông tin cá nhân
 
-Hai API dưới đây luôn làm việc với tài khoản của **người đang đăng nhập**, xác định từ token. Không có API xem hay sửa thông tin của người khác.
+Các API ở mục này luôn làm việc với tài khoản của **người đang đăng nhập**, xác định từ token. Không có API xem hay sửa thông tin của người khác.
 
 ### 3.1. Xem: `GET /api/users/me`
 
@@ -170,7 +173,7 @@ Dùng cho màn hình 1.4 (FR-03, UC02 kịch bản 5a). Gửi kèm header `Autho
 |---|---|---|
 | `fullName` | Có | Giống khi đăng ký: không được chỉ có khoảng trắng; tối đa 100 ký tự. Backend bỏ khoảng trắng ở hai đầu |
 
-- Chỉ **họ tên** được sửa. Email cố định (màn hình 1.4: "Email tài khoản không thể tự thay đổi"). Đổi mật khẩu là API riêng (#36).
+- Chỉ **họ tên** được sửa. Email cố định (màn hình 1.4: "Email tài khoản không thể tự thay đổi"). Đổi mật khẩu là API riêng, xem mục 6.1.
 - Trường khác gửi kèm, như `email`, `password` hay `id`, bị bỏ qua và không báo lỗi.
 
 #### Thành công: `200 OK`
@@ -226,8 +229,9 @@ Ví dụ lỗi `400`:
 3. **Thông tin cá nhân (màn hình 1.3, 1.4):** gọi `GET /api/users/me` để hiển thị; khi nhấn "Lưu thay đổi" thì gọi `PATCH /api/users/me`.
    - `200`: cập nhật họ tên đang hiển thị theo response, quay lại màn hình Thông tin cá nhân.
    - `400` với mã `VALIDATION_ERROR`: hiện lỗi dưới ô họ tên theo `errors[].field`.
-4. **Các API khác:** luôn gửi header `Authorization`. Nhận `401` thì xóa token và chuyển về trang Đăng nhập.
-5. **Đăng xuất:** frontend xóa token. Backend không có API đăng xuất, vì token không lưu trạng thái ở phía backend.
+4. **Đổi mật khẩu (ở trang hồ sơ), quên mật khẩu và đặt lại mật khẩu:** xem mục 6.4.
+5. **Các API khác:** luôn gửi header `Authorization`. Nhận `401` thì xóa token và chuyển về trang Đăng nhập.
+6. **Đăng xuất:** frontend xóa token. Backend không có API đăng xuất, vì token không lưu trạng thái ở phía backend.
 
 `401` ở API đăng nhập nghĩa là **sai thông tin đăng nhập**, nên hiện thông báo trên form. `401` ở mọi API khác nghĩa là **phiên đã hết**, nên chuyển về trang Đăng nhập. Frontend phân biệt hai trường hợp bằng `code`.
 
@@ -245,3 +249,152 @@ Phần này là gợi ý cho frontend, không ràng buộc backend. Backend ch�
 Middleware chỉ kiểm tra cookie có tồn tại và còn hạn, không kiểm tra được token thật hay giả, vì khóa ký chỉ backend có. Việc chặn trang ở frontend là để trải nghiệm tốt hơn; việc bảo vệ dữ liệu là của backend, vì mọi API đều kiểm tra token.
 
 **Vì sao không dùng cookie `httpOnly` do backend đặt:** cách đó an toàn hơn trước tấn công XSS, nhưng buộc frontend và backend khi triển khai phải chung một tên miền gốc, nếu không trình duyệt dễ chặn cookie. Backend cũng phải thêm API đăng xuất và cấu hình CORS cho phép gửi cookie. Nhóm chọn token để không bị ràng buộc cách triển khai. Bù lại, frontend giữ an toàn trước XSS bằng cách không chèn HTML lấy từ dữ liệu người dùng vào trang (không dùng `dangerouslySetInnerHTML` với dữ liệu đó).
+
+## 6. Đổi mật khẩu và quên mật khẩu
+
+Quy tắc chung của mật khẩu mới ở mục 6.1 và 6.3:
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `newPassword` | Có | Giống `password` khi đăng ký (mục 1): từ 8 đến 64 ký tự, không quá 72 byte UTF-8. Phải khác mật khẩu hiện tại |
+| `confirmPassword` | Có | Phải giống `newPassword` |
+
+**Token đăng nhập đã phát hành vẫn còn hiệu lực** tới hết hạn (tối đa 1 ngày) sau khi đổi hoặc đặt lại mật khẩu, trên mọi thiết bị, vì JWT không thu hồi được (mục 2).
+
+### 6.1. Đổi mật khẩu: `PUT /api/users/me/password`
+
+Gửi kèm header `Authorization: Bearer <accessToken>` và `Content-Type: application/json`.
+
+#### Gửi lên
+
+```json
+{
+  "currentPassword": "matkhau123",
+  "newPassword": "matkhaumoi456",
+  "confirmPassword": "matkhaumoi456"
+}
+```
+
+`currentPassword` bắt buộc và phải đúng mật khẩu đang dùng. Hai trường còn lại theo bảng ở đầu mục 6.
+
+#### Thành công: `204 No Content`
+
+Không có body. Người dùng vẫn đăng nhập, frontend giữ nguyên token đang có. Từ lần đăng nhập sau phải dùng mật khẩu mới.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` trên `currentPassword` | Để trống, hoặc không đúng mật khẩu hiện tại | Lỗi dưới ô mật khẩu hiện tại |
+| 400 | `VALIDATION_ERROR` trên `newPassword` | Sai quy tắc, hoặc trùng mật khẩu hiện tại | Lỗi dưới ô mật khẩu mới |
+| 400 | `VALIDATION_ERROR` trên `confirmPassword` | Để trống, hoặc khác `newPassword` | Lỗi dưới ô xác nhận |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
+
+Sai mật khẩu hiện tại trả `400`, **không** trả `401`, để frontend không nhầm là phiên đã hết và đăng xuất người dùng.
+
+Backend kiểm tra ô trống, độ dài và xác nhận trước; các ô này hợp lệ rồi mới so với mật khẩu hiện tại. Vì vậy có thể sửa xong lỗi đầu mới thấy lỗi "không đúng mật khẩu hiện tại".
+
+Ví dụ lỗi sai mật khẩu hiện tại:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Dữ liệu không hợp lệ",
+  "instance": "/api/users/me/password",
+  "code": "VALIDATION_ERROR",
+  "timestamp": "2026-12-26T08:30:00Z",
+  "errors": [
+    { "field": "currentPassword", "message": "Mật khẩu hiện tại không đúng" }
+  ]
+}
+```
+
+### 6.2. Quên mật khẩu: `POST /api/auth/forgot-password`
+
+#### Gửi lên
+
+```json
+{
+  "email": "a@example.com"
+}
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `email` | Có | Đúng định dạng email. Backend bỏ khoảng trắng ở hai đầu, không phân biệt chữ hoa, chữ thường |
+
+#### Thành công: `204 No Content`
+
+Không có body. **Luôn trả `204` khi email đúng định dạng**, kể cả khi email không có tài khoản, để người ngoài không dò được email nào đã đăng ký. `204` cũng không có nghĩa là email chắc chắn đã được gửi:
+
+- Email có tài khoản thì nhận một thư chứa liên kết `{FRONTEND_URL}/reset-password?token=<token>`. Liên kết hết hạn sau **30 phút** và chỉ dùng được một lần.
+- Mỗi email nhận tối đa **1 thư mỗi 60 giây**. Yêu cầu thêm trong khoảng đó vẫn trả `204` nhưng không gửi thư.
+- Thư được gửi sau khi trả response; gửi thất bại thì chỉ ghi vào log của backend.
+- Môi trường chưa cấu hình `MAIL_HOST` (gồm server test hiện nay) thì không gửi thư.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | Email trống hoặc sai định dạng | Lỗi trong `errors` dưới ô email |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
+
+### 6.3. Đặt lại mật khẩu: `POST /api/auth/reset-password`
+
+#### Gửi lên
+
+```json
+{
+  "token": "<token lấy từ liên kết trong email>",
+  "newPassword": "matkhaumoi456",
+  "confirmPassword": "matkhaumoi456"
+}
+```
+
+`token` là giá trị của tham số `token` trên địa chỉ trang, gửi nguyên văn. Hai trường còn lại theo bảng ở đầu mục 6.
+
+#### Thành công: `204 No Content`
+
+Không có body và **không** trả token đăng nhập. Frontend chuyển về trang Đăng nhập.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | `newPassword` hoặc `confirmPassword` sai quy tắc, hoặc `newPassword` trùng mật khẩu hiện tại | Lỗi trong `errors` dưới đúng ô nhập; người dùng sửa rồi gửi lại với cùng token |
+| 400 | `INVALID_RESET_TOKEN` | Token thiếu, sai, hết hạn, đã dùng, hoặc tài khoản không còn | `detail`, kèm liên kết tới trang Quên mật khẩu |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
+
+- Mọi trường hợp token không dùng được đều trả cùng một thông điệp, không cho biết lý do cụ thể.
+- Đổi mật khẩu bằng bất kỳ cách nào cũng làm mọi liên kết đặt lại đã gửi trước đó mất hiệu lực.
+- Token đặt lại không dùng thay token đăng nhập được, và ngược lại: gửi token đặt lại vào API cần đăng nhập nhận `401 UNAUTHORIZED`; gửi token đăng nhập vào API này nhận `400 INVALID_RESET_TOKEN`.
+
+Ví dụ lỗi token:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn",
+  "instance": "/api/auth/reset-password",
+  "code": "INVALID_RESET_TOKEN",
+  "timestamp": "2026-12-26T08:30:00Z"
+}
+```
+
+### 6.4. Luồng phía frontend
+
+1. **Đổi mật khẩu ở trang hồ sơ:** ba ô mật khẩu hiện tại, mật khẩu mới, xác nhận. Nhận `204` thì báo thành công và xóa trắng các ô; không đăng xuất.
+2. **Trang Quên mật khẩu** (mở từ trang Đăng nhập): một ô email. Nhận `204` thì luôn hiện cùng một câu, ví dụ "Nếu email này có tài khoản, bạn sẽ nhận được liên kết đặt lại mật khẩu trong ít phút". Không viết "đã gửi email". Nên khóa nút gửi lại trong 60 giây.
+3. **Trang `/reset-password`:** đường dẫn này cố định vì nằm trong email, và phải mở được khi chưa đăng nhập.
+   - Đọc `token` từ địa chỉ trang, hiện ô mật khẩu mới và xác nhận. Không có API kiểm tra trước token; token hỏng chỉ biết khi gửi.
+   - `204`: báo thành công, xóa token đăng nhập cũ nếu trình duyệt còn giữ, chuyển về trang Đăng nhập.
+   - `400` với mã `INVALID_RESET_TOKEN`: hiện `detail` và liên kết tới trang Quên mật khẩu.
+   - Không ghi token vào log hay công cụ thống kê, không nhúng tài nguyên của bên thứ ba vào trang này, vì địa chỉ trang chứa token.

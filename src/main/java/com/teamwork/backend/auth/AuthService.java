@@ -82,10 +82,8 @@ public class AuthService {
 	 */
 	@Transactional(readOnly = true)
 	public LoginResponse login(LoginRequest request) {
-		// BCrypt chỉ so 72 byte đầu, nên nếu không chặn thì "mật khẩu đúng + ký tự thừa" cũng khớp. Mật khẩu dài
-		// hơn 72 byte không thể là mật khẩu đúng vì đăng ký đã từ chối. Kiểm tra này không phụ thuộc email nên
-		// không lộ email có tồn tại hay không.
-		if (request.password().getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_PASSWORD_BYTES) {
+		// Kiểm tra này không phụ thuộc email nên không lộ email có tồn tại hay không.
+		if (exceedsBcryptLimit(request.password())) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 		Optional<User> user = this.userRepository.findByEmail(User.normalizeEmail(request.email()));
@@ -96,6 +94,14 @@ public class AuthService {
 		}
 		Jwt token = this.jwtTokenService.issueAccessToken(user.get());
 		return LoginResponse.bearer(token.getTokenValue(), token.getExpiresAt());
+	}
+
+	/**
+	 * BCrypt chỉ so 72 byte đầu, nên nếu không chặn thì "mật khẩu đúng + ký tự thừa" cũng khớp. Mật khẩu dài hơn 72 byte
+	 * không thể là mật khẩu đúng vì lúc đặt mật khẩu đã từ chối.
+	 */
+	static boolean exceedsBcryptLimit(String password) {
+		return password.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_PASSWORD_BYTES;
 	}
 
 	/**
