@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.teamwork.backend.auth.CurrentUserId;
 import com.teamwork.backend.group.dto.CreateInvitationRequest;
+import com.teamwork.backend.group.dto.GroupInvitationResponse;
 import com.teamwork.backend.group.dto.GroupResponse;
 import com.teamwork.backend.group.dto.ReceivedInvitationResponse;
 import com.teamwork.backend.group.dto.SentInvitationResponse;
@@ -20,7 +21,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API lời mời vào nhóm, theo mục 7 đến 10 của {@code docs/api/groups.md}. Cần đăng nhập.
+ * API lời mời vào nhóm, theo mục 7 đến 10, 15 và 16 của {@code docs/api/groups.md}. Cần đăng nhập.
  */
 @Tag(name = "Lời mời")
 @RestController
@@ -45,6 +46,17 @@ public class InvitationController {
 	public SentInvitationResponse invite(@CurrentUserId Long userId, @PathVariable Long groupId,
 			@Valid @RequestBody CreateInvitationRequest request) {
 		return this.invitationService.invite(groupId, userId, request);
+	}
+
+	@GetMapping("/api/groups/{groupId}/invitations")
+	public List<GroupInvitationResponse> groupInvitations(@CurrentUserId Long userId, @PathVariable Long groupId) {
+		return this.invitationService.getGroupInvitations(groupId, userId);
+	}
+
+	@PostMapping("/api/groups/{groupId}/invitations/{invitationId}/revoke")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void revoke(@CurrentUserId Long userId, @PathVariable Long groupId, @PathVariable Long invitationId) {
+		this.invitationService.revoke(groupId, invitationId, userId);
 	}
 
 	@GetMapping("/api/invitations")

@@ -1,16 +1,18 @@
 package com.teamwork.backend.group;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Lời mời vào nhóm (#13). Mọi tham số email phải đã được chuẩn hóa về chữ thường, vì CSDL so sánh có phân biệt hoa
+ * Lời mời vào nhóm (#13, #35). Mọi tham số email phải đã được chuẩn hóa về chữ thường, vì CSDL so sánh có phân biệt hoa
  * thường.
  */
 public interface InvitationRepository extends JpaRepository<Invitation, Long> {
@@ -38,5 +40,60 @@ public interface InvitationRepository extends JpaRepository<Invitation, Long> {
 	@Query("select i from Invitation i where i.id = :id and i.inviteeEmail = :inviteeEmail")
 	Optional<Invitation> findByIdAndInviteeEmailForUpdate(@Param("id") Long id,
 			@Param("inviteeEmail") String inviteeEmail);
+
+	/**
+	 * Lời mời đang chờ của nhóm, lời mời gửi gần nhất đứng đầu, kèm người gửi (#35). Gọi
+	 * {@link #expirePendingOfGroup} trước để danh sách không có lời mời đã quá hạn.
+	 */
+	@Query("""
+			select i from Invitation i join fetch i.inviter
+			where i.group.id = :groupId and i.status = com.teamwork.backend.group.InvitationStatus.PENDING
+			order by i.createdAt desc, i.id desc
+			""")
+	List<Invitation> findPendingByGroupId(@Param("groupId") Long groupId);
+
+	/**
+	 * Tìm và khóa dòng lời mời theo cặp id và nhóm, như {@link #findByIdAndInviteeEmailForUpdate}: thu hồi và chấp
+	 * nhận cùng một lời mời chạy lần lượt (#35). Lời mời của nhóm khác trả rỗng.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select i from Invitation i where i.id = :id and i.group.id = :groupId")
+	Optional<Invitation> findByIdAndGroupIdForUpdate(@Param("id") Long id, @Param("groupId") Long groupId);
+
+	/**
+	 * Đổi các lời mời {@code PENDING} gửi tới {@code inviteeEmail} đã tới hạn ({@code expires_at <= now}) sang
+	 * {@code EXPIRED} (PA03 mục 4.2.4: đổi khi đọc tới).
+	 *
+	 * @return số lời mời vừa đổi
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			update Invitation i set i.status = com.teamwork.backend.group.InvitationStatus.EXPIRED
+			where i.inviteeEmail = :inviteeEmail and i.status = com.teamwork.backend.group.InvitationStatus.PENDING
+			and i.expiresAt <= :now
+			""")
+	int expirePendingOfInvitee(@Param("inviteeEmail") String inviteeEmail, @Param("now") Instant now);
+
+	/** Như {@link #expirePendingOfInvitee}, cho mọi lời mời đang chờ của nhóm {@code groupId}. */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			update Invitation i set i.status = com.teamwork.backend.group.InvitationStatus.EXPIRED
+			where i.group.id = :groupId and i.status = com.teamwork.backend.group.InvitationStatus.PENDING
+			and i.expiresAt <= :now
+			""")
+	int expirePendingOfGroup(@Param("groupId") Long groupId, @Param("now") Instant now);
+
+	/**
+	 * Như {@link #expirePendingOfInvitee}, chỉ cho lời mời của {@code inviteeEmail} trong nhóm {@code groupId}: gọi
+	 * trước khi mời lại, để lời mời cũ đã quá hạn không vướng chỉ mục duy nhất một phần.
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			update Invitation i set i.status = com.teamwork.backend.group.InvitationStatus.EXPIRED
+			where i.group.id = :groupId and i.inviteeEmail = :inviteeEmail
+			and i.status = com.teamwork.backend.group.InvitationStatus.PENDING and i.expiresAt <= :now
+			""")
+	int expirePendingOfInviteeInGroup(@Param("groupId") Long groupId, @Param("inviteeEmail") String inviteeEmail,
+			@Param("now") Instant now);
 
 }
