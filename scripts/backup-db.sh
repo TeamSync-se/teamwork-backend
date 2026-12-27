@@ -96,6 +96,7 @@ final_dump_name="$(basename -- "$final_dump")"
 tmp_dump=""
 tmp_sha=""
 tmp_toc=""
+tmp_history=""
 moved_dump=0
 finalized=0
 
@@ -104,6 +105,7 @@ cleanup() {
     if [[ -n "$tmp_dump" ]]; then rm -f -- "$tmp_dump"; fi
     if [[ -n "$tmp_sha" ]]; then rm -f -- "$tmp_sha"; fi
     if [[ -n "$tmp_toc" ]]; then rm -f -- "$tmp_toc"; fi
+    if [[ -n "$tmp_history" ]]; then rm -f -- "$tmp_history"; fi
     if [[ "$moved_dump" -eq 1 && "$finalized" -ne 1 ]]; then
         if [[ -n "$final_dump" ]]; then rm -f -- "$final_dump"; fi
         if [[ -n "$final_sha" ]]; then rm -f -- "$final_sha"; fi
@@ -115,6 +117,7 @@ trap cleanup EXIT
 tmp_dump="$(mktemp "${backup_dir}/.tmp.backup.XXXXXX")"
 tmp_sha="$(mktemp "${backup_dir}/.tmp.sha256.XXXXXX")"
 tmp_toc="$(mktemp "${backup_dir}/.tmp.toc.XXXXXX")"
+tmp_history="$(mktemp "${backup_dir}/.tmp.history.XXXXXX")"
 
 echo "Bắt đầu sao lưu CSDL '${PGDATABASE}' vào '${final_dump}'..."
 pg_dump --format=custom --schema=public --file="$tmp_dump"
@@ -128,6 +131,52 @@ fi
 pg_restore --list "$tmp_dump" > "$tmp_toc"
 if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$tmp_toc"; then
     echo "Lỗi: tệp sao lưu không chứa bảng public.flyway_schema_history." >&2
+    exit 1
+fi
+if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$tmp_toc"; then
+    echo "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history." >&2
+    exit 1
+fi
+if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$tmp_toc"; then
+    echo "Lỗi: tệp sao lưu không chứa bảng public.users." >&2
+    exit 1
+fi
+if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$tmp_toc"; then
+    echo "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.users." >&2
+    exit 1
+fi
+
+pg_restore --data-only --schema=public --table=flyway_schema_history -f "$tmp_history" "$tmp_dump"
+if ! awk -F'\t' '
+    /^COPY public\.flyway_schema_history \(/ {
+        in_copy = 1
+        script_idx = 0
+        success_idx = 0
+        header = $0
+        sub(/^COPY public\.flyway_schema_history \(/, "", header)
+        sub(/\) FROM stdin;[[:space:]]*$/, "", header)
+        n = split(header, cols, /,[[:space:]]*/)
+        for (i = 1; i <= n; i++) {
+            gsub(/^"|"$/, "", cols[i])
+            if (cols[i] == "script") script_idx = i
+            if (cols[i] == "success") success_idx = i
+        }
+        next
+    }
+    in_copy && $0 == "\\." {
+        in_copy = 0
+        next
+    }
+    in_copy && script_idx > 0 && success_idx > 0 {
+        if ($script_idx == "V1__create_users_table.sql" && $success_idx == "t") {
+            found = 1
+        }
+    }
+    END {
+        exit (found ? 0 : 1)
+    }
+' "$tmp_history"; then
+    echo "Lỗi: tệp sao lưu không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công)." >&2
     exit 1
 fi
 

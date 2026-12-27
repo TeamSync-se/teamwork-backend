@@ -156,8 +156,70 @@ cleanup() {
 }
 trap cleanup EXIT
 
+validate_teamsync_archive() {
+    local toc_path="$1"
+    local archive_path="$2"
+    local history_sql="$3"
+
+    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$toc_path"; then
+        echo "Lỗi: archive không chứa bảng public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$toc_path"; then
+        echo "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$toc_path"; then
+        echo "Lỗi: archive không chứa bảng public.users. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$toc_path"; then
+        echo "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.users. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+
+    if ! pg_restore --data-only --schema=public --table=flyway_schema_history -f "$history_sql" "$archive_path"; then
+        echo "Lỗi: không trích xuất được dữ liệu public.flyway_schema_history từ archive. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+
+    if ! awk -F'\t' '
+        /^COPY public\.flyway_schema_history \(/ {
+            in_copy = 1
+            script_idx = 0
+            success_idx = 0
+            header = $0
+            sub(/^COPY public\.flyway_schema_history \(/, "", header)
+            sub(/\) FROM stdin;[[:space:]]*$/, "", header)
+            n = split(header, cols, /,[[:space:]]*/)
+            for (i = 1; i <= n; i++) {
+                gsub(/^"|"$/, "", cols[i])
+                if (cols[i] == "script") script_idx = i
+                if (cols[i] == "success") success_idx = i
+            }
+            next
+        }
+        in_copy && $0 == "\\." {
+            in_copy = 0
+            next
+        }
+        in_copy && script_idx > 0 && success_idx > 0 {
+            if ($script_idx == "V1__create_users_table.sql" && $success_idx == "t") {
+                found = 1
+            }
+        }
+        END {
+            exit (found ? 0 : 1)
+        }
+    ' "$history_sql"; then
+        echo "Lỗi: archive không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công trong public.flyway_schema_history). Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+        exit 1
+    fi
+}
+
 toc_file="${tmp_dir}/toc.list"
 filtered_toc="${tmp_dir}/toc.filtered.list"
+history_file="${tmp_dir}/flyway_history.sql"
 
 if ! pg_restore --list "$backup_file" > "$toc_file"; then
     echo "Lỗi: tệp sao lưu '${backup_file}' bị hỏng hoặc không phải định dạng custom hợp lệ. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
@@ -173,6 +235,8 @@ fi
 # "schema public already exists" khi chạy trong cùng giao dịch với CREATE SCHEMA public.
 sed -E 's/^([0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+(SCHEMA[[:space:]]+-[[:space:]]+public|(COMMENT|ACL)[[:space:]]+-[[:space:]]+SCHEMA[[:space:]]+public)([[:space:]]|$))/;\1/' \
     "$toc_file" > "$filtered_toc"
+
+validate_teamsync_archive "$filtered_toc" "$backup_file" "$history_file"
 
 echo "Bắt đầu khôi phục '${backup_file}' vào CSDL '${PGDATABASE}' (1 giao dịch)..."
 

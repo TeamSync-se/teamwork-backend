@@ -49,6 +49,8 @@ Bản sao lưu xuất toàn bộ đối tượng và dữ liệu trong schema `p
 - **Bảng lịch sử migration:** `flyway_schema_history`.
 - Đầy đủ schema, chỉ mục, sequence, ràng buộc `CHECK`/`UNIQUE`/`FOREIGN KEY` (bao gồm khóa ngoại kép vòng `fk_meetings_confirmed_slot` giữa `meetings` và `meeting_time_slots`).
 
+> **Giả định phạm vi schema:** toàn bộ đối tượng của TeamSync nằm trong schema `public` và hiện **chưa có đối tượng nào ở schema khác phụ thuộc vào bảng trong `public`**. Lưu ý theo tài liệu PostgreSQL: lệnh `DROP SCHEMA public CASCADE` sẽ gỡ cả các đối tượng ở schema khác nếu chúng phụ thuộc vào bảng trong `public` (ví dụ view hoặc khóa ngoại đặt ở schema riêng trên branch Neon). Nếu sau này bổ sung schema riêng, cần kiểm tra phụ thuộc liên schema trước khi khôi phục và luôn thử trên branch Neon mới trước.
+
 ### 2.2. Dữ liệu nằm ngoài phạm vi: Cloudflare R2
 
 Tệp thật do người dùng tải lên (tài liệu, hình ảnh, tệp đính kèm) được lưu trên **Cloudflare R2**; bảng `resources` trong CSDL chỉ giữ thông tin mô tả và `storage_key` (NFR-03). Kế hoạch này **không** sao lưu bucket R2.
@@ -73,7 +75,45 @@ Tệp thật do người dùng tải lên (tài liệu, hình ảnh, tệp đín
 Trên Windows, dùng một trong hai cách sau:
 
 1. **Git Bash** (đã cài PostgreSQL 17 client tools và thêm thư mục `bin` vào `PATH`). Script đã cấu hình `*.sh text eol=lf` trong `.gitattributes` để luôn chạy đúng định dạng dòng LF.
-2. **Container `postgres:17`** (không cần cài PostgreSQL client trên máy, chỉ cần Docker Desktop đang chạy). Ví dụ kết nối tới PostgreSQL của `compose.yaml` qua `host.docker.internal:5432`:
+2. **Container `postgres:17`** (không cần cài PostgreSQL client trên máy, chỉ cần Docker Desktop đang chạy).
+
+   **Khối A — Kết nối Neon (phương án chính, `PGSSLMODE=require`, dùng host direct không có `-pooler`):**
+
+   ```powershell
+   # Nạp mật khẩu vào biến môi trường của phiên hiện tại (không ghi vào lệnh docker run)
+   $sec = Read-Host -Prompt "PGPASSWORD" -AsSecureString
+   $env:PGPASSWORD = [Net.NetworkCredential]::new('', $sec).Password
+
+   # Sao lưu từ branch Neon hiện tại (lưu bản sao lưu ra thư mục NGOÀI repo)
+   docker run --rm `
+     -e PGHOST="<neon-direct-host-khong-pooler>" `
+     -e PGPORT=5432 `
+     -e PGDATABASE=neondb `
+     -e PGUSER="<neon-user>" `
+     -e PGSSLMODE=require `
+     -e PGPASSWORD `
+     -e BACKUP_DIR=/backups `
+     -e BACKUP_RETENTION_DAYS=7 `
+     -v "${PWD}/scripts:/scripts:ro" `
+     -v "D:\teamwork-backups:/backups" `
+     postgres:17 bash /scripts/backup-db.sh
+
+   # Khôi phục thử vào branch Neon MỚI (trỏ đúng host/user của branch đích; thay tên tệp .dump tương ứng)
+   docker run --rm `
+     -e PGHOST="<new-neon-branch-direct-host>" `
+     -e PGPORT=5432 `
+     -e PGDATABASE=neondb `
+     -e PGUSER="<new-neon-branch-user>" `
+     -e PGSSLMODE=require `
+     -e PGPASSWORD `
+     -v "${PWD}/scripts:/scripts:ro" `
+     -v "D:\teamwork-backups:/backups:ro" `
+     postgres:17 bash /scripts/restore-db.sh --yes /backups/<ten-tep>.dump
+
+   Remove-Item Env:PGPASSWORD
+   ```
+
+   **Khối B — Kết nối PostgreSQL của Docker Compose local (`compose.yaml`, qua `host.docker.internal:5432`):**
 
    ```powershell
    # Nạp mật khẩu vào biến môi trường của phiên hiện tại (không ghi vào lệnh docker run)
@@ -86,6 +126,7 @@ Trên Windows, dùng một trong hai cách sau:
      -e PGPORT=5432 `
      -e PGDATABASE=teamwork `
      -e PGUSER=teamwork `
+     -e PGSSLMODE=disable `
      -e PGPASSWORD `
      -e BACKUP_DIR=/backups `
      -e BACKUP_RETENTION_DAYS=7 `
@@ -99,6 +140,7 @@ Trên Windows, dùng một trong hai cách sau:
      -e PGPORT=5432 `
      -e PGDATABASE=teamwork `
      -e PGUSER=teamwork `
+     -e PGSSLMODE=disable `
      -e PGPASSWORD `
      -v "${PWD}/scripts:/scripts:ro" `
      -v "D:\teamwork-backups:/backups:ro" `
@@ -106,8 +148,6 @@ Trên Windows, dùng một trong hai cách sau:
 
    Remove-Item Env:PGPASSWORD
    ```
-
-   > Với Neon từ container, đặt `PGHOST=<host-neon-khong-pooler>`, `PGDATABASE=neondb`, `PGUSER=<user-neon>`, `PGSSLMODE=require` và nhập `PGPASSWORD` từ biến môi trường của phiên làm việc (không ghi vào script hay lịch sử lệnh chia sẻ).
 
 ### 3.3. Quy tắc bảo mật (NFR-04)
 
@@ -221,10 +261,11 @@ PATH=/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/bin:/bin
 
    **Cơ chế an toàn của script:**
    - Kiểm tra tệp tồn tại, khác rỗng, khớp `.sha256` (nếu có) và đọc được bằng `pg_restore --list` **trước khi** kết nối CSDL đích.
+   - Kiểm tra **manifest archive thuộc đúng TeamSync** trước khi ghi: phải có đủ `TABLE` và `TABLE DATA` của `public.flyway_schema_history` lẫn `public.users`, và dữ liệu `public.flyway_schema_history` phải chứa dòng migration nền tảng `V1__create_users_table.sql` thành công (`success = t`). Các archive sai schema, thiếu dữ liệu (`--schema-only`), hoặc của ứng dụng khác (dù `.sha256` khớp) đều bị từ chối trước khi kết nối DB. Các bản sao lưu TeamSync hợp lệ từ `V1` trở đi (kể cả chưa có migration mới) vẫn khôi phục bình thường.
    - Bắt buộc cờ `--yes` mới thực hiện ghi đè.
    - Lọc bỏ mục TOC cấp schema (`SCHEMA - public`, `COMMENT/ACL - SCHEMA public`) để tránh lỗi `schema "public" already exists`.
    - Chạy toàn bộ trong **1 giao dịch tường minh** (`BEGIN; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO PUBLIC;` + dữ liệu `pg_restore` + `COMMIT;`) với `psql -v ON_ERROR_STOP=1`:
-     - Bảng và dòng `flyway_schema_history` phát sinh sau mốc sao lưu bị dọn sạch nguyên tử.
+     - Bảng và dòng `flyway_schema_history` phát sinh sau mốc sao lưu bị dọn sạch nguyên tử. (*Giả định chưa có đối tượng ở schema khác phụ thuộc vào bảng trong `public`; nếu có, `DROP SCHEMA public CASCADE` sẽ gỡ cả đối tượng phụ thuộc đó — xem mục 2.1.*)
      - Khóa ngoại kép vòng `meetings <-> meeting_time_slots` được khôi phục an toàn mà không cần quyền superuser (pha `pre-data` tạo bảng → pha `data` nạp dữ liệu bằng `COPY` → pha `post-data` gắn chỉ mục và `FOREIGN KEY`).
      - Lỗi ở bất kỳ bước nào (kể cả lỗi giải nén/đọc giữa luồng `pg_restore`) sẽ không phát `COMMIT;`, PostgreSQL tự rollback giữ nguyên trạng thái CSDL trước khi chạy.
 4. **Khởi động lại `backend`:**

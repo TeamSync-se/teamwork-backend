@@ -409,6 +409,18 @@ class DatabaseBackupRestoreTests {
 			.as("Kịch bản test cần tệp cắt phần thân vẫn đọc được TOC bằng pg_restore --list")
 			.isZero();
 
+		ExecResult preHistoryExtract = POSTGRES.execInContainer(
+				"pg_restore",
+				"--data-only",
+				"--schema=public",
+				"--table=flyway_schema_history",
+				"-f",
+				"/dev/null",
+				truncatedDump);
+		assertThat(preHistoryExtract.getExitCode())
+			.as("Kịch bản test cần tệp cắt phần thân vẫn qua bước kiểm manifest flyway_schema_history trước giao dịch")
+			.isZero();
+
 		ExecResult midErrorRes = runScript(
 				RESTORE_SCRIPT_CONTAINER,
 				Map.of("PGDATABASE", targetDb),
@@ -416,6 +428,175 @@ class DatabaseBackupRestoreTests {
 				truncatedDump);
 		assertThat(midErrorRes.getExitCode()).isNotZero();
 		assertSentinelUnchanged(targetDb);
+	}
+
+	@Test
+	void restoreRejectsOutOfScopeAndIncompleteArchivesWithoutModifyingTarget() throws Exception {
+		String targetDb = "teamwork_restore_scope_guard";
+		createDatabase(targetDb);
+		try (Connection conn = openConnection(targetDb); Statement stmt = conn.createStatement()) {
+			stmt.executeUpdate("CREATE TABLE sentinel_guard (id INT PRIMARY KEY, marker TEXT NOT NULL)");
+			stmt.executeUpdate("INSERT INTO sentinel_guard (id, marker) VALUES (1, 'nguyen-ven')");
+		}
+
+		String workDir = "/tmp/wrong-archives";
+		POSTGRES.execInContainer("rm", "-rf", workDir);
+		POSTGRES.execInContainer("mkdir", "-p", workDir);
+
+		// 1. Archive hợp lệ của schema khác (có checksum khớp).
+		String otherSchemaDb = "wrong_other_schema_db";
+		createDatabase(otherSchemaDb);
+		try (Connection conn = openConnection(otherSchemaDb); Statement stmt = conn.createStatement()) {
+			stmt.executeUpdate("CREATE SCHEMA other_app");
+			stmt.executeUpdate("CREATE TABLE other_app.notes (id INT PRIMARY KEY, body TEXT NOT NULL)");
+			stmt.executeUpdate("INSERT INTO other_app.notes (id, body) VALUES (1, 'khong-phai-teamsync')");
+		}
+		String otherSchemaDump = workDir + "/other_schema.dump";
+		createDumpWithChecksum(otherSchemaDump, "--format=custom", "--schema=other_app", otherSchemaDb);
+		ExecResult otherSchemaRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				otherSchemaDump);
+		assertThat(otherSchemaRes.getExitCode()).as("Archive schema khác phải bị từ chối").isNotZero();
+		assertThat(otherSchemaRes.getStderr()).contains("public.flyway_schema_history");
+		assertSentinelUnchanged(targetDb);
+
+		// 2. Archive schema public của ứng dụng khác không có Flyway (có checksum khớp).
+		String noFlywayDb = "wrong_no_flyway_db";
+		createDatabase(noFlywayDb);
+		try (Connection conn = openConnection(noFlywayDb); Statement stmt = conn.createStatement()) {
+			stmt.executeUpdate("CREATE TABLE unrelated_items (id INT PRIMARY KEY, label TEXT NOT NULL)");
+			stmt.executeUpdate("INSERT INTO unrelated_items (id, label) VALUES (1, 'other-app')");
+		}
+		String noFlywayDump = workDir + "/no_flyway.dump";
+		createDumpWithChecksum(noFlywayDump, "--format=custom", "--schema=public", noFlywayDb);
+		ExecResult noFlywayRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				noFlywayDump);
+		assertThat(noFlywayRes.getExitCode()).as("Archive thiếu Flyway phải bị từ chối").isNotZero();
+		assertThat(noFlywayRes.getStderr()).contains("public.flyway_schema_history");
+		assertSentinelUnchanged(targetDb);
+
+		// 3. Archive --schema-only của chính SOURCE_DB (có bảng nhưng thiếu TABLE DATA, có checksum khớp).
+		String schemaOnlyDump = workDir + "/schema_only.dump";
+		createDumpWithChecksum(schemaOnlyDump, "--format=custom", "--schema=public", "--schema-only", SOURCE_DB);
+		ExecResult schemaOnlyRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				schemaOnlyDump);
+		assertThat(schemaOnlyRes.getExitCode()).as("Archive --schema-only phải bị từ chối").isNotZero();
+		assertThat(schemaOnlyRes.getStderr()).contains("TABLE DATA");
+		assertSentinelUnchanged(targetDb);
+
+		// 4. Archive của ứng dụng Flyway khác trong schema public (có users và flyway_schema_history, có checksum khớp).
+		String otherFlywayDb = "wrong_other_flyway_app_db";
+		createDatabase(otherFlywayDb);
+		try (Connection conn = openConnection(otherFlywayDb); Statement stmt = conn.createStatement()) {
+			stmt.executeUpdate("CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL)");
+			stmt.executeUpdate("INSERT INTO users (email) VALUES ('other@example.com')");
+			stmt.executeUpdate("""
+					CREATE TABLE flyway_schema_history (
+					    installed_rank INT PRIMARY KEY,
+					    version VARCHAR(50),
+					    description VARCHAR(200) NOT NULL,
+					    type VARCHAR(20) NOT NULL,
+					    script VARCHAR(1000) NOT NULL,
+					    checksum INT,
+					    installed_by VARCHAR(100) NOT NULL,
+					    installed_on TIMESTAMP NOT NULL DEFAULT NOW(),
+					    execution_time INT NOT NULL,
+					    success BOOLEAN NOT NULL
+					)
+					""");
+			stmt.executeUpdate("""
+					INSERT INTO flyway_schema_history
+					    (installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)
+					VALUES
+					    (1, '1', 'init other app', 'SQL', 'V1__init_other_app.sql', 111, 'other', 5, TRUE)
+					""");
+		}
+		String otherFlywayDump = workDir + "/other_flyway_app.dump";
+		createDumpWithChecksum(otherFlywayDump, "--format=custom", "--schema=public", otherFlywayDb);
+		ExecResult otherFlywayRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				otherFlywayDump);
+		assertThat(otherFlywayRes.getExitCode()).as("Archive của ứng dụng Flyway khác phải bị từ chối").isNotZero();
+		assertThat(otherFlywayRes.getStderr()).contains("V1__create_users_table.sql");
+		assertSentinelUnchanged(targetDb);
+	}
+
+	@Test
+	void backupAndRestoreSupportOlderTeamSyncBackupBeforeNewerMigrations() throws Exception {
+		String legacyDb = "teamwork_v1_legacy";
+		createDatabase(legacyDb);
+		Flyway v1Flyway = Flyway.configure()
+			.dataSource(jdbcUrlForDatabase(legacyDb), POSTGRES.getUsername(), POSTGRES.getPassword())
+			.locations("classpath:db/migration")
+			.target("1")
+			.load();
+		v1Flyway.migrate();
+
+		try (Connection conn = openConnection(legacyDb);
+				PreparedStatement ps = conn.prepareStatement(
+						"INSERT INTO users (full_name, email, password_hash) VALUES (?, ?, ?)")) {
+			ps.setString(1, "Người dùng V1");
+			ps.setString(2, "legacy-v1@example.com");
+			ps.setString(3, "$2a$10$legacyv1hash");
+			ps.executeUpdate();
+		}
+
+		String legacyBackupDir = "/tmp/legacy-v1-backups";
+		POSTGRES.execInContainer("rm", "-rf", legacyBackupDir);
+		ExecResult backupRes = runScript(
+				BACKUP_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", legacyDb, "BACKUP_DIR", legacyBackupDir));
+		assertThat(backupRes.getExitCode())
+			.as("Sao lưu bản V1 cũ phải thành công.\nstdout: %s\nstderr: %s", backupRes.getStdout(),
+					backupRes.getStderr())
+			.isZero();
+		String legacyDump = findSingleDumpFile(legacyBackupDir);
+
+		// Đích đã chạy đủ migration mới nhất; khôi phục bản V1 cũ phải đưa DB về đúng mốc V1.
+		String targetDb = "teamwork_restore_to_v1";
+		createDatabase(targetDb);
+		migrateDatabase(targetDb);
+		assertThat(tableExists(targetDb, "work_groups")).isTrue();
+		assertThat(tableExists(targetDb, "meetings")).isTrue();
+
+		ExecResult restoreRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				legacyDump);
+		assertThat(restoreRes.getExitCode())
+			.as("Khôi phục bản V1 cũ phải thành công.\nstdout: %s\nstderr: %s", restoreRes.getStdout(),
+					restoreRes.getStderr())
+			.isZero();
+
+		assertThat(tableExists(targetDb, "users")).isTrue();
+		assertThat(tableExists(targetDb, "flyway_schema_history")).isTrue();
+		assertThat(tableExists(targetDb, "work_groups")).isFalse();
+		assertThat(tableExists(targetDb, "meetings")).isFalse();
+		assertThat(queryLong(targetDb, "SELECT COUNT(*) FROM users")).isEqualTo(1L);
+		assertThat(queryLong(targetDb, "SELECT COUNT(*) FROM flyway_schema_history")).isEqualTo(1L);
+		try (Connection conn = openConnection(targetDb);
+				PreparedStatement ps = conn.prepareStatement("SELECT email FROM users LIMIT 1");
+				ResultSet rs = ps.executeQuery()) {
+			assertThat(rs.next()).isTrue();
+			assertThat(rs.getString(1)).isEqualTo("legacy-v1@example.com");
+		}
+		try (Connection conn = openConnection(targetDb);
+				PreparedStatement ps = conn.prepareStatement("SELECT version FROM flyway_schema_history LIMIT 1");
+				ResultSet rs = ps.executeQuery()) {
+			assertThat(rs.next()).isTrue();
+			assertThat(rs.getString(1)).isEqualTo("1");
+		}
 	}
 
 	private static void assertSentinelUnchanged(String dbName) throws SQLException {
@@ -698,6 +879,31 @@ class DatabaseBackupRestoreTests {
 		ExecResult res = POSTGRES.execInContainer("find", dir, "-mindepth", "1", "-print");
 		assertThat(res.getExitCode()).isZero();
 		assertThat(res.getStdout().trim()).as("Thư mục %s phải trống hoàn toàn (kể cả tệp ẩn .tmp.*)", dir).isEmpty();
+	}
+
+	private static void createDumpWithChecksum(String outputDumpPath, String... pgDumpArgs) throws Exception {
+		List<String> cmd = new ArrayList<>();
+		cmd.add("env");
+		cmd.add("HOME=/root");
+		cmd.add("PGHOST=127.0.0.1");
+		cmd.add("PGPORT=5432");
+		cmd.add("PGUSER=" + POSTGRES.getUsername());
+		cmd.add("PGSSLMODE=disable");
+		cmd.add("pg_dump");
+		cmd.add("--file=" + outputDumpPath);
+		cmd.addAll(Arrays.asList(pgDumpArgs));
+		ExecResult dumpRes = POSTGRES.execInContainer(cmd.toArray(String[]::new));
+		assertThat(dumpRes.getExitCode()).as("pg_dump lỗi: %s", dumpRes.getStderr()).isZero();
+
+		ExecResult shaRes = POSTGRES.execInContainer(
+				"bash",
+				"-euo",
+				"pipefail",
+				"-c",
+				"h=$(sha256sum \"$1\" | awk '{print $1}') && printf '%s  %s\\n' \"$h\" \"$(basename -- \"$1\")\" > \"$1.sha256\"",
+				"bash",
+				outputDumpPath);
+		assertThat(shaRes.getExitCode()).as("Tạo .sha256 lỗi: %s", shaRes.getStderr()).isZero();
 	}
 
 	private static String fileMode(String path) throws Exception {
