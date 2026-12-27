@@ -190,6 +190,29 @@ class OpenApiEnabledTests {
 	}
 
 	@Test
+	void documentsGroupMemberTaskStatsEndpoint() {
+		JsonNode statsOp = operation(GROUP + "/member-task-stats", "get");
+		assertThat(statsOp.path("tags").valueStream().map(JsonNode::asString)).containsExactly("Dashboard cá nhân");
+		assertThat(statsOp.path("summary").asString()).isNotBlank();
+		assertThat(statsOp.at("/responses/200/content/application~1json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/GroupMemberTaskStatsResponse");
+		for (String statusCode : List.of("400", "401", "404")) {
+			assertThat(statsOp.at("/responses/" + statusCode + "/content/application~1problem+json/schema/$ref").asString())
+				.as(statusCode)
+				.isEqualTo("#/components/schemas/ApiProblem");
+		}
+		assertThat(schema("GroupMemberTaskStatsResponse").path("required").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("groupId", "summary", "members");
+		assertThat(schema("TaskStatsSummaryResponse").path("required").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("totalTasks", "todoCount", "inProgressCount", "doneCount", "overdueCount");
+		assertThat(schema("MemberTaskStatsResponse").path("required").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("userId", "fullName", "role", "totalTasks", "todoCount", "inProgressCount",
+					"doneCount", "overdueCount");
+		assertThat(schema("MemberTaskStatsResponse").at("/properties/role/enum").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("LEADER", "MEMBER");
+	}
+
+	@Test
 	void documentsMeetingConflictEndpointsAndSlotConstraints() {
 		JsonNode checkOp = operation(GROUP + "/meeting-conflict-checks", "post");
 		assertThat(checkOp.path("tags").valueStream().map(JsonNode::asString)).containsExactly("Cuộc họp");
