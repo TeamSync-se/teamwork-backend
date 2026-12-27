@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import com.teamwork.backend.common.error.FieldValidationException;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -88,7 +89,8 @@ class OpenApiConfig {
 			}
 			boolean validation = multipart || Arrays.stream(handler.getMethodParameters())
 				.anyMatch(parameter -> parameter.hasParameterAnnotation(Valid.class)
-						|| parameter.hasParameterAnnotation(Min.class));
+						|| parameter.hasParameterAnnotation(Min.class))
+					|| Arrays.asList(handler.getMethod().getExceptionTypes()).contains(FieldValidationException.class);
 			operation.getResponses().forEach((status, response) -> {
 				if (status.matches("[45][0-9]{2}")) {
 					Schema<?> schema = "400".equals(status) && validation

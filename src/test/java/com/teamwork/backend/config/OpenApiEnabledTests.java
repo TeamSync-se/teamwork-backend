@@ -190,6 +190,22 @@ class OpenApiEnabledTests {
 	}
 
 	@Test
+	void documentsWebPushRegistrationAndItsTwoSuccessStatuses() {
+		JsonNode register = operation("/api/web-push/subscriptions", "post");
+		for (String status : List.of("200", "201")) {
+			assertThat(register.at("/responses/" + status + "/content/application~1json/schema/$ref").asString())
+				.isEqualTo("#/components/schemas/WebPushSubscriptionResponse");
+		}
+		assertThat(register.at("/responses/400/content/application~1problem+json/schema/oneOf").size()).isEqualTo(2);
+		assertThat(register.at("/responses/409/description").asString()).contains("PUSH_SUBSCRIPTION_CONFLICT");
+		assertThat(register.at("/responses/503/description").asString()).contains("WEB_PUSH_DISABLED");
+		assertThat(operation("/api/web-push/subscriptions/{subscriptionId}", "delete").at("/responses/204").isObject())
+			.isTrue();
+		assertThat(schema("WebPushConfigResponse").at("/properties/publicKey/type").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("string", "null");
+	}
+
+	@Test
 	void documentsInvitationExpiryListAndRevocation() {
 		JsonNode invitations = operation(GROUP + "/invitations", "get");
 		assertThat(invitations.at("/responses/200/content/application~1json/schema/items/$ref").asString())
