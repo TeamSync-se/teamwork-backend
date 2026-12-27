@@ -52,7 +52,7 @@ final class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDeni
 		write(response, ApiProblems.of(CommonErrorCode.FORBIDDEN, request.getRequestURI()));
 	}
 
-	private void write(HttpServletResponse response, ProblemDetail problem) throws IOException {
+	void write(HttpServletResponse response, ProblemDetail problem) throws IOException {
 		response.setStatus(problem.getStatus());
 		try (ServletServerHttpResponse output = new ServletServerHttpResponse(response)) {
 			this.converter.write(problem, MediaType.APPLICATION_PROBLEM_JSON, output);

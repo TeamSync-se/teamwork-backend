@@ -31,6 +31,7 @@ Lưu ý khi viết `.env`:
 |---|---|---|
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Không, mặc định khớp `compose.yaml` | PostgreSQL |
 | `CORS_ALLOWED_ORIGINS` | Không, mặc định `http://localhost:3000` | Origin frontend được gọi API |
+| `API_DOCS_ENABLED` | Không, mặc định `false` | Bật Swagger UI và đặc tả OpenAPI |
 | `JWT_SECRET` | **Có**, ít nhất 32 byte | Khóa ký token đăng nhập (JWT) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | **Có**, cho phép đọc/ghi đối tượng trên bucket của môi trường | Cloudflare R2 |
 | `AI_API_KEY`, `AI_MODEL` | **Có** | Dịch vụ AI tóm tắt (Google AI Studio) |
@@ -76,6 +77,17 @@ Lệnh trên sẽ build image backend, chờ PostgreSQL sẵn sàng, khởi đ�
 - Kiểm tra: mở http://localhost:8080/api/health (hoặc `curl http://localhost:8080/api/health`), thấy `{"status":"UP"}` là cả PostgreSQL và backend đã chạy.
 - Dừng các container: `docker compose --profile backend down` (không thêm `-v` để giữ dữ liệu CSDL).
 
+## Swagger UI và đặc tả OpenAPI
+
+1. Đặt `API_DOCS_ENABLED=true` trong `.env` hoặc biến môi trường rồi khởi động lại backend. Nếu chạy cả backend bằng Docker Compose, chạy lại `docker compose --profile backend up -d --wait backend` để áp dụng biến.
+2. Mở [Swagger UI](http://localhost:8080/swagger-ui). Chọn `POST /api/auth/login`, bấm **Try it out** rồi **Execute** với tài khoản test của môi trường này.
+3. Sao chép giá trị `accessToken` trong response, mở **Authorize** và nhập token không kèm tiền tố `Bearer`. Sau đó chọn API muốn thử. Swagger giữ token trong trang hiện tại và xóa khi tải lại.
+4. Mở [đặc tả OpenAPI 3.1 JSON](http://localhost:8080/v3/api-docs), hoặc xuất bản mới nhất bằng `curl.exe -fsS http://localhost:8080/v3/api-docs -o openapi.json` trên Windows (`curl` trên macOS/Linux). Tệp có thể mở bằng trình đọc OpenAPI 3.1. Hợp đồng chính thức của các phân hệ nằm trong [docs/api/](docs/api/).
+
+**Try it out** gửi request đến chính backend đang phục vụ Swagger. Bấm **Execute** trên các API ghi có thể tạo hoặc sửa dữ liệu của môi trường đó. Dùng tài khoản và dữ liệu giả khi thử.
+
+Tài liệu mặc định tắt. Đặt `API_DOCS_ENABLED=false` hoặc bỏ biến rồi khởi động lại để tắt. Xem [quy ước truy cập Swagger](docs/api/conventions.md#31-truy-cập-tài-liệu-swagger) để biết các đường dẫn và mã lỗi.
+
 ## Chạy test
 - Lệnh: `.\mvnw test` (Windows) hoặc `./mvnw test`.
 - **Cần Docker Desktop đang chạy.** Testcontainers tự bật một PostgreSQL 17 tạm cho mỗi lần chạy test và xóa nó khi xong, nên không cần `docker compose up`.
@@ -106,6 +118,7 @@ Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các 
 - `CORS_ALLOWED_ORIGINS` gồm `http://localhost:3000` (frontend chạy trên máy) và `https://teamsync-gamma-nine.vercel.app` (bản frontend trên Vercel, [teamsync-frontend#68](https://github.com/TeamSync-se/teamsync-frontend/issues/68)), cách nhau bằng dấu phẩy. Thêm origin khác thì nối vào; origin không có `/` ở cuối, không dùng `*`.
 - `PORT=8080`: Render chuyển request vào cổng ghi trong biến `PORT`, phải khớp cổng 8080 của backend.
 - **Biến tùy chọn** (`AI_BASE_URL`, `AI_TIMEOUT`, `NOTIFICATIONS_DEADLINE_SCAN_DELAY`, `INVITATION_TTL`): không tạo. Cần đổi thì đặt giá trị hợp lệ, không để chuỗi rỗng.
+- **Swagger trên môi trường test** (tùy chọn, #64): người quản lý đặt `API_DOCS_ENABLED=true` trong **Environment** của service backend test trên Render để frontend thử gọi. Sau khi Render khởi động lại service, mở [Swagger của backend test](https://teamsync-backend-test.onrender.com/swagger-ui). Đặt lại `false` hoặc bỏ biến khi muốn tắt. Các API nghiệp vụ vẫn áp dụng quyền của từng người dùng.
 - **Gửi email** (tùy chọn): không tạo các biến này thì server test không gửi email, mọi chức năng khác vẫn chạy. Muốn gửi được thì đặt `MAIL_HOST`, `MAIL_PORT=2525`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` (địa chỉ gửi đã xác minh với dịch vụ SMTP) và `FRONTEND_URL=https://teamsync-gamma-nine.vercel.app`. Render gói Free chặn cổng 25, 465 và 587, nên phải dùng dịch vụ SMTP có cổng 2525 (ví dụ Brevo); Gmail không có cổng này.
 
 Pull request thêm biến môi trường bắt buộc mới thì báo người quản lý thêm biến trên Render **trước khi merge**. Nếu không, bản deploy mới không khởi động được và Render báo deploy lỗi.

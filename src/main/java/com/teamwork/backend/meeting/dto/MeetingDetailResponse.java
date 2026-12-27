@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.teamwork.backend.meeting.MeetingStatus;
 
 /**
@@ -13,12 +14,12 @@ public record MeetingDetailResponse(
 		Long id,
 		Long groupId,
 		String title,
-		String description,
-		String externalLink,
+		@Schema(types = { "string", "null" }) String description,
+		@Schema(types = { "string", "null" }) String externalLink,
 		MeetingStatus status,
-		Long confirmedSlotId,
-		Instant confirmedStartTime,
-		Instant confirmedEndTime,
+		@Schema(types = { "integer", "null" }, format = "int64") Long confirmedSlotId,
+		@Schema(types = { "string", "null" }, format = "date-time") Instant confirmedStartTime,
+		@Schema(types = { "string", "null" }, format = "date-time") Instant confirmedEndTime,
 		MeetingUserSummaryResponse creator,
 		@JsonProperty("isInvited") boolean isInvited,
 		int totalInvited,
