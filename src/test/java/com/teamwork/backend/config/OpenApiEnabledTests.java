@@ -190,6 +190,45 @@ class OpenApiEnabledTests {
 	}
 
 	@Test
+	void documentsMeetingConflictEndpointsAndSlotConstraints() {
+		JsonNode checkOp = operation(GROUP + "/meeting-conflict-checks", "post");
+		assertThat(checkOp.path("tags").valueStream().map(JsonNode::asString)).containsExactly("Cuộc họp");
+		assertThat(checkOp.path("summary").asString()).isNotBlank();
+		assertThat(checkOp.at("/responses/200/content/application~1json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/MeetingConflictCheckResponse");
+		assertThat(checkOp.at("/responses/400/content/application~1problem+json/schema/oneOf").size()).isEqualTo(2);
+		assertThat(checkOp.at("/responses/400/description").asString())
+			.contains("BAD_REQUEST", "VALIDATION_ERROR", "INVALID_TIME_SLOT", "INVALID_PARTICIPANT");
+		assertThat(checkOp.at("/responses/404/content/application~1problem+json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/ApiProblem");
+
+		JsonNode checkRequest = schema("CheckMeetingConflictsRequest");
+		assertThat(checkRequest.at("/properties/timeSlots/minItems").asInt()).isEqualTo(1);
+		assertThat(checkRequest.at("/properties/timeSlots/maxItems").asInt()).isEqualTo(20);
+		assertThat(checkRequest.at("/properties/invitedUserIds/type").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("array", "null");
+		assertThat(checkRequest.path("required").valueStream().map(JsonNode::asString))
+			.containsExactly("timeSlots");
+
+		JsonNode existingOp = operation(GROUP + "/meetings/{meetingId}/conflicts", "get");
+		assertThat(existingOp.path("tags").valueStream().map(JsonNode::asString)).containsExactly("Cuộc họp");
+		assertThat(existingOp.path("summary").asString()).isNotBlank();
+		assertThat(existingOp.at("/responses/200/content/application~1json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/MeetingConflictsResponse");
+		assertThat(existingOp.at("/responses/400/content/application~1problem+json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/ApiProblem");
+		assertThat(existingOp.at("/responses/404/content/application~1problem+json/schema/$ref").asString())
+			.isEqualTo("#/components/schemas/ApiProblem");
+
+		JsonNode conflictItem = schema("MeetingConflictItemResponse");
+		assertThat(conflictItem.path("required").valueStream().map(JsonNode::asString))
+			.containsExactlyInAnyOrder("user", "conflictingMeetingId", "conflictingMeetingTitle",
+					"confirmedStartTime", "confirmedEndTime");
+		assertThat(conflictItem.at("/properties/confirmedStartTime/format").asString()).isEqualTo("date-time");
+		assertThat(conflictItem.at("/properties/confirmedEndTime/format").asString()).isEqualTo("date-time");
+	}
+
+	@Test
 	void documentsWebPushRegistrationAndItsTwoSuccessStatuses() {
 		JsonNode register = operation("/api/web-push/subscriptions", "post");
 		for (String status : List.of("200", "201")) {
