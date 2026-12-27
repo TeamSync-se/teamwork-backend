@@ -2,6 +2,7 @@ package com.teamwork.backend.meeting.dto;
 
 import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -13,6 +14,8 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  * {@code docs/api/meetings.md}.
  */
 public record CheckMeetingConflictsRequest(
+		@Schema(types = { "array", "null" },
+				description = "Chỉ nhận ID thành viên nhóm; bỏ qua, null hoặc [] đều hợp lệ. ID trùng được gộp và luôn bổ sung người gọi từ JWT.")
 		@JsonDeserialize(contentUsing = StrictLongDeserializer.class)
 		List<@NotNull(message = "ID thành viên được mời không được để trống") Long> invitedUserIds,
 
