@@ -27,3 +27,9 @@ target/
 
 # Khoa bi mat (NFR-04): khong bao gio commit
 .env
+
+# Ban sao luu CSDL (chua email va ma bam mat khau, khong bao gio commit)
+backups/
+*.dump
+*.backup
+*.sql.gz

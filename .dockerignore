@@ -25,3 +25,9 @@ HELP.md
 AGENTS.md
 CLAUDE.md
 docs/
+
+# Ban sao luu CSDL (chua email va ma bam mat khau)
+backups/
+*.dump
+*.backup
+*.sql.gz
