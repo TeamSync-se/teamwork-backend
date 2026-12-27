@@ -132,7 +132,7 @@ Cấu hình đọc khi khởi động. Thay đổi có hiệu lực sau khi kh�
 | `WEB_PUSH_VAPID_PRIVATE_KEY` | Bắt buộc khi bật. Khóa riêng tương ứng, chỉ cấu hình phía backend. |
 | `WEB_PUSH_VAPID_SUBJECT` | Bắt buộc khi bật. URI liên hệ `mailto:` hoặc `https:` theo [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292#section-2.1). |
 | `WEB_PUSH_ALLOWED_HOSTS` | `fcm.googleapis.com,*.notify.windows.com`. Danh sách phân cách bằng dấu phẩy gồm hostname chính xác hoặc hậu tố dạng `*.`. |
-| `WEB_PUSH_TIMEOUT` | `10s`. Thời gian chờ dương cho mỗi lần gửi. |
+| `WEB_PUSH_TIMEOUT` | `10s`. Giới hạn cho mỗi lần gửi, tính từ trước khi phân giải DNS đến khi nhận phản hồi HTTP. |
 | `WEB_PUSH_TTL_SECONDS` | `300`. Số nguyên dương, tính theo giây và đưa vào header `TTL` của request gửi tới dịch vụ Push. |
 
 Khi bật, cấu hình thiếu hoặc không hợp lệ làm ứng dụng báo lỗi lúc khởi động, chỉ nêu tên biến và lý do an toàn. Khi tắt, cấu hình và hoạt động của các kênh thông báo khác tiếp tục theo quy định riêng.

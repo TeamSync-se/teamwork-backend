@@ -327,6 +327,22 @@ class WebPushIntegrationTests {
 		assertThat(version(id)).isEqualTo(2);
 	}
 
+	@Test
+	void obsoleteResponseCannotDeleteSubscriptionRecreatedAfterCancellation() throws Exception {
+		long original = id(register(this.owner, body(this.endpoint, WebPushTestKeys.AUTH, "null"), 201));
+		commitNotification();
+		when(this.sender.send(any(), any(), any())).thenAnswer(call -> {
+			remove(this.owner, Long.toString(original), 204);
+			long restored = id(register(this.owner, body(this.endpoint, WebPushTestKeys.AUTH, "null"), 201));
+			assertThat(restored).isNotEqualTo(original);
+			return 410;
+		});
+		drain();
+		assertThat(exists(original)).isFalse();
+		assertThat(rows(this.endpoint)).isEqualTo(1);
+		verify(this.sender).send(any(), any(), any());
+	}
+
 	@ParameterizedTest
 	@CsvSource({
 		"fcm.googleapis.com,404,false", "fcm.googleapis.com,410,false", "fcm.googleapis.com,429,true",

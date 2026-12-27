@@ -17,7 +17,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -48,6 +50,8 @@ class WebPushTransportTests {
 
 	private static final String HOST = "push.example.test";
 
+	private static final String SLOW_DNS_HOST = "delayed.push.example.test";
+
 	private static final Instant NOW = Instant.parse("2026-12-27T01:00:00Z");
 
 	private static final AtomicReference<Request> RECEIVED = new AtomicReference<>();
@@ -55,6 +59,8 @@ class WebPushTransportTests {
 	private static final AtomicInteger REDIRECT_HITS = new AtomicInteger();
 
 	private static final AtomicInteger INVALID_NETWORK_HITS = new AtomicInteger();
+
+	private static final CountDownLatch LATE_DNS_REQUEST = new CountDownLatch(1);
 
 	private static HttpsServer server;
 
@@ -67,7 +73,7 @@ class WebPushTransportTests {
 		Path keytool = Path.of(System.getProperty("java.home"), "bin", executable);
 		Process keygen = new ProcessBuilder(keytool.toString(), "-genkeypair", "-alias", "provider",
 				"-keyalg", "EC", "-storetype", "PKCS12", "-keystore", keystore.toString(), "-storepass", "test-only",
-				"-dname", "CN=" + HOST, "-ext", "SAN=dns:" + HOST, "-validity", "2", "-noprompt")
+				"-dname", "CN=" + HOST, "-ext", "SAN=dns:" + HOST + ",dns:" + SLOW_DNS_HOST, "-validity", "2", "-noprompt")
 			.redirectErrorStream(true).start();
 		if (!keygen.waitFor(15, TimeUnit.SECONDS)) {
 			keygen.destroyForcibly();
@@ -115,6 +121,12 @@ class WebPushTransportTests {
 			try (exchange) {
 				INVALID_NETWORK_HITS.incrementAndGet();
 				exchange.sendResponseHeaders(200, -1);
+			}
+		});
+		server.createContext("/dns-late", exchange -> {
+			try (exchange) {
+				LATE_DNS_REQUEST.countDown();
+				exchange.sendResponseHeaders(201, -1);
 			}
 		});
 		server.createContext("/slow", exchange -> {
@@ -202,6 +214,63 @@ class WebPushTransportTests {
 					error -> assertThat(error).isInstanceOf(TimeoutException.class),
 					error -> assertThat(error).isInstanceOf(ExecutionException.class)
 						.hasRootCauseInstanceOf(java.net.SocketTimeoutException.class));
+		}
+	}
+
+	@Test
+	void boundsSlowDnsWithoutSendingLateOrBlockingAnotherDestination() throws Exception {
+		var enteredDns = new CountDownLatch(1);
+		var releaseDns = new CountDownLatch(1);
+		var finishedDns = new CountDownLatch(1);
+		DnsResolver local = localDns();
+		DnsResolver delayed = new DnsResolver() {
+			@Override
+			public InetAddress[] resolve(String host) throws java.net.UnknownHostException {
+				if (SLOW_DNS_HOST.equals(host)) {
+					enteredDns.countDown();
+					try {
+						// Giả lập DNS hệ điều hành không hủy được bằng ngắt luồng.
+						releaseDns.await(3, TimeUnit.SECONDS);
+					}
+					catch (InterruptedException ex) {
+						try {
+							releaseDns.await(3, TimeUnit.SECONDS);
+						}
+						catch (InterruptedException interruptedAgain) {
+							Thread.currentThread().interrupt();
+						}
+					}
+					finally {
+						finishedDns.countDown();
+					}
+				}
+				return local.resolve(host);
+			}
+
+			@Override
+			public String resolveCanonicalHostname(String host) {
+				return host;
+			}
+		};
+
+		var strategy = ClientTlsStrategyBuilder.create().setSslContext(tls).buildAsync();
+		try (var callers = Executors.newVirtualThreadPerTaskExecutor();
+				var transport = new WebPushTransport(delayed, Duration.ofMillis(700), 2, strategy)) {
+			assertThat(transport.post(uri(HOST, "/Wp/warm"), new byte[] { 1 }, "vapid fake", 300)).isEqualTo(201);
+			var stalled = callers.submit(() -> transport.post(
+					uri(SLOW_DNS_HOST, "/dns-late"), new byte[] { 1 }, "vapid fake", 300));
+			try {
+				assertThat(enteredDns.await(2, TimeUnit.SECONDS)).isTrue();
+				assertThatThrownBy(() -> stalled.get(2, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+					.hasCauseInstanceOf(TimeoutException.class);
+				assertThat(finishedDns.getCount()).isEqualTo(1);
+				assertThat(transport.post(uri(HOST, "/Wp/healthy"), new byte[] { 1 }, "vapid fake", 300)).isEqualTo(201);
+			}
+			finally {
+				releaseDns.countDown();
+			}
+			assertThat(finishedDns.await(2, TimeUnit.SECONDS)).isTrue();
+			assertThat(LATE_DNS_REQUEST.await(500, TimeUnit.MILLISECONDS)).isFalse();
 		}
 	}
 
