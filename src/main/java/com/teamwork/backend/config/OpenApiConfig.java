@@ -117,10 +117,12 @@ class OpenApiConfig {
 		return api -> {
 			addPatchAlternatives(api, "UpdateGroupRequest", "name", List.of("name", "description"));
 			addPatchAlternatives(api, "UpdateTaskRequest", "title", List.of("title", "description", "dueDate"));
-			Schema<?> meeting = api.getComponents().getSchemas().get("CreateMeetingRequest");
-			// Springdoc giữ minItems=0 từ @Size(max=20), dù trường cũng có @NotEmpty.
-			if (meeting != null) {
-				meeting.getProperties().get("timeSlots").setMinItems(1);
+			for (String requestName : List.of("CreateMeetingRequest", "CheckMeetingConflictsRequest")) {
+				Schema<?> meeting = api.getComponents().getSchemas().get(requestName);
+				// Springdoc giữ minItems=0 từ @Size(max=20), dù trường cũng có @NotEmpty.
+				if (meeting != null && meeting.getProperties() != null && meeting.getProperties().get("timeSlots") != null) {
+					meeting.getProperties().get("timeSlots").setMinItems(1);
+				}
 			}
 			api.getComponents().getSchemas().values().forEach(OpenApiConfig::normalizePropertySchemas);
 			Set<String> visited = new HashSet<>();
