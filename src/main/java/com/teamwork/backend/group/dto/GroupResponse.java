@@ -1,5 +1,6 @@
 package com.teamwork.backend.group.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 
 import com.teamwork.backend.group.GroupRole;
@@ -11,7 +12,7 @@ import com.teamwork.backend.group.GroupRole;
  * @param myRole vai trò của người gọi trong nhóm này
  * @param memberCount số thành viên hiện có của nhóm, kể cả người gọi
  */
-public record GroupResponse(Long id, String name, String description, GroupRole myRole, long memberCount,
+public record GroupResponse(Long id, String name, @Schema(types = { "string", "null" }) String description, GroupRole myRole, long memberCount,
 		Instant createdAt) {
 
 }
