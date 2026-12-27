@@ -131,6 +131,10 @@ Trên dashboard Render, mở service `teamsync-backend-test`:
 - Deploy lại bản mới nhất của `main`, ví dụ sau khi đổi biến môi trường: **Manual Deploy** → **Deploy latest commit**.
 - Chỉ khởi động lại, không build lại: **Manual Deploy** → **Restart service**.
 
+## Sao lưu và khôi phục cơ sở dữ liệu
+
+Kế hoạch sao lưu định kỳ, phương án cho Neon (chính) và Docker Compose trên Linux (phụ), yêu cầu công cụ, mục tiêu RPO/RTO và hướng dẫn chạy [`scripts/backup-db.sh`](scripts/backup-db.sh) / [`scripts/restore-db.sh`](scripts/restore-db.sh) được mô tả tại [docs/sao-luu-khoi-phuc-csdl.md](docs/sao-luu-khoi-phuc-csdl.md).
+
 ## Quy trình làm việc với issue
 - Danh sách yêu cầu nằm ở [docs/requirements/features.md](docs/requirements/features.md); mỗi dòng là một issue.
 - Tài liệu đồ án đã nộp nằm cùng thư mục: [PA01](docs/requirements/PA01.md) (quy định nghiệp vụ), [PA02](docs/requirements/PA02.md) (Use Case, prototype), [PA03](docs/requirements/PA03.md) (kiến trúc, đặc tả CSDL).
