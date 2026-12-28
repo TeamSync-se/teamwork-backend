@@ -19,9 +19,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Điều kiện chạy dữ liệu mẫu (#33): phải bật profile {@code demo} <b>và</b> đặt {@code DEMO_SEED_ENABLED=true}. Profile
  * {@code prod} luôn chặn seed, kể cả khi hai điều kiện trên đều có.
+ * <p>
+ * Điều kiện phải đặt trên từng lớp lồng, không đặt ở lớp ngoài: component scan nhận lớp lồng như cấu hình riêng và bỏ
+ * qua điều kiện của lớp ngoài.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "app.demo.seed.enabled", havingValue = "true")
 public class DemoSeedConfig {
 
 	private static final Logger log = LoggerFactory.getLogger(DemoSeedConfig.class);
@@ -31,6 +33,7 @@ public class DemoSeedConfig {
 	/** {@link ApplicationRunner} chạy khi context đã sẵn sàng, tức là sau khi Flyway chạy xong các migration. */
 	@Configuration(proxyBeanMethods = false)
 	@Profile("demo & !prod")
+	@ConditionalOnProperty(name = "app.demo.seed.enabled", havingValue = "true")
 	@EnableConfigurationProperties({ DemoSeedProperties.class, InvitationProperties.class })
 	static class Enabled {
 
@@ -46,6 +49,7 @@ public class DemoSeedConfig {
 
 	@Configuration(proxyBeanMethods = false)
 	@Profile("prod")
+	@ConditionalOnProperty(name = "app.demo.seed.enabled", havingValue = "true")
 	static class Blocked {
 
 		@Bean

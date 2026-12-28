@@ -21,7 +21,10 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -64,6 +67,22 @@ class DemoSeedConditionTests {
 
 		assertThat(databaseTouched()).isTrue();
 		assertThat(output).doesNotContain(PASSWORD).doesNotContain(DemoSeedConfig.BLOCKED_IN_PROD);
+	}
+
+	@Test
+	void demoProfileWithoutFlagDoesNotSeedAndDoesNotNeedPassword() {
+		start("--spring.profiles.active=demo");
+
+		assertThat(databaseTouched()).isFalse();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "--DEMO_SEED_ENABLED=false" })
+	void prodProfileWithoutSeedRequestDoesNotWarn(String flag, CapturedOutput output) {
+		start("--spring.profiles.active=prod", flag);
+
+		assertThat(databaseTouched()).isFalse();
+		assertThat(output).doesNotContain(DemoSeedConfig.BLOCKED_IN_PROD);
 	}
 
 	@ParameterizedTest
@@ -111,7 +130,7 @@ class DemoSeedConditionTests {
 	}
 
 	private static void start(String... args) {
-		SpringApplication application = new SpringApplication(DemoSeedConfig.class, Collaborators.class);
+		SpringApplication application = new SpringApplication(ScannedPackage.class, Collaborators.class);
 		application.setWebApplicationType(WebApplicationType.NONE);
 		String[] allArgs = Stream
 			.concat(Stream.of("--spring.config.location=classpath:/application.properties"), Stream.of(args))
@@ -119,6 +138,17 @@ class DemoSeedConditionTests {
 		try (ConfigurableApplicationContext context = application.run(allArgs)) {
 			assertThat(context.isActive()).isTrue();
 		}
+	}
+
+	/**
+	 * Nạp cấu hình bằng component scan như {@code @SpringBootApplication}, không nạp thẳng {@link DemoSeedConfig}: scan
+	 * nhận cả các lớp lồng và không xét điều kiện đặt ở lớp ngoài.
+	 */
+	@Configuration(proxyBeanMethods = false)
+	@ComponentScan(basePackageClasses = DemoSeedConfig.class,
+			excludeFilters = @Filter(type = FilterType.REGEX, pattern = ".*Tests.*"))
+	static class ScannedPackage {
+
 	}
 
 	@Configuration(proxyBeanMethods = false)
