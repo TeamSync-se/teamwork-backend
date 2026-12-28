@@ -34,7 +34,7 @@ class AvatarMigrationTests {
 				.dataSource(this.dataSource)
 				.schemas(schema)
 				.locations("classpath:db/migration")
-				.target("202612182230")
+				.target("202612271557")
 				.load()
 				.migrate();
 
