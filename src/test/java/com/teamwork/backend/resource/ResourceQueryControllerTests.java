@@ -367,6 +367,15 @@ class ResourceQueryControllerTests {
 		problem(call(PREVIEW, member, group.getId(), "abc"), 400, "BAD_REQUEST");
 	}
 
+	@Test
+	void rejectsNulInQuery() throws Exception {
+		User outsider = users.save(new User("Người ngoài NUL", "outsider-nul19@example.com", "test"));
+		for (String bad : List.of("\0abc", "a\0bc", "abc\0", "\0")) {
+			invalidParameter(call(LIST + "?q={q}", member, group.getId(), bad), "q");
+		}
+		invalidParameter(call(LIST + "?q={q}", outsider, group.getId(), "a\0b"), "q");
+	}
+
 	private long insert(WorkGroup owner, User uploader, String fileName, Instant createdAt) {
 		return insert(owner, uploader, fileName, "application/pdf", createdAt);
 	}

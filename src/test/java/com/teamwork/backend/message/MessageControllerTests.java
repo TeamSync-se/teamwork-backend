@@ -270,6 +270,139 @@ class MessageControllerTests {
 			.andExpect(jsonPath("$.items[0].sender.fullName").value(member.getFullName()));
 	}
 
+	@Test
+	void blankQueryReturnsFullHistory() throws Exception {
+		long first = insert(group, leader, "Chào cả nhóm", T0);
+		long second = insert(group, member, "Nhớ nộp đặc tả đúng hạn", T0.plusSeconds(60));
+
+		mvc.perform(authorizedGet(MESSAGES, member, group.getId()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[*].id", contains((int) second, (int) first)))
+			.andExpect(jsonPath("$.totalItems").value(2));
+		expectIds(member, group, "", second, first);
+		expectIds(member, group, "   ", second, first);
+		expectIds(member, group, "  đặc tả ", second);
+	}
+
+	@Test
+	void searchMatchesSubstringIgnoringCaseButNotAccents() throws Exception {
+		long atStart = insert(group, leader, "đặc tả cần chốt hôm nay", T0);
+		long inMiddle = insert(group, member, "Nhớ xem lại đặc tả nhé", T0.plusSeconds(60));
+		long atEnd = insert(group, leader, "Đã cập nhật đặc tả", T0.plusSeconds(120));
+		long multiline = insert(group, member, "Dòng đầu\nKiểm tra đặc tả\nDòng cuối", T0.plusSeconds(180));
+		insert(group, leader, "Gửi báo cáo tuần này", T0.plusSeconds(240));
+
+		expectIds(member, group, "ĐẶC TẢ", multiline, atEnd, inMiddle, atStart);
+		expectIds(member, group, "bao cao");
+	}
+
+	@Test
+	void searchTreatsLikeWildcardsLiterally() throws Exception {
+		long percent = insert(group, leader, "Tiến độ 100% rồi", T0);
+		long underscore = insert(group, member, "Tên biến user_id", T0.plusSeconds(60));
+		long backslash = insert(group, leader, "Đường dẫn C:\\temp", T0.plusSeconds(120));
+		insert(group, member, "Tin nhắn bình thường", T0.plusSeconds(180));
+
+		expectIds(member, group, "%", percent);
+		expectIds(member, group, "_", underscore);
+		expectIds(member, group, "\\", backslash);
+	}
+
+	@Test
+	void searchPagesMatchesNewestFirst() throws Exception {
+		long match1 = insert(group, leader, "Chốt đặc tả v1", T0);
+		insert(group, member, "Tin không liên quan 1", T0.plusSeconds(30));
+		long tieA = insert(group, leader, "Chốt đặc tả v2", T0.plusSeconds(60));
+		long tieB = insert(group, member, "Chốt đặc tả v3", T0.plusSeconds(60));
+		insert(group, leader, "Tin không liên quan 2", T0.plusSeconds(90));
+
+		List<Long> seen = new ArrayList<>();
+		for (int page = 0; page < 2; page++) {
+			String body = mvc
+				.perform(authorizedGet(MESSAGES + "?q={q}&page={page}&size=2", member, group.getId(), "đặc tả", page))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page").value(page))
+				.andExpect(jsonPath("$.size").value(2))
+				.andExpect(jsonPath("$.totalItems").value(3))
+				.andExpect(jsonPath("$.totalPages").value(2))
+				.andReturn().getResponse().getContentAsString();
+			List<Number> ids = JsonPath.read(body, "$.items[*].id");
+			ids.forEach(id -> seen.add(id.longValue()));
+		}
+		assertThat(seen).containsExactly(tieB, tieA, match1);
+
+		mvc.perform(authorizedGet(MESSAGES + "?q={q}&page=2&size=2", member, group.getId(), "đặc tả"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items", hasSize(0)))
+			.andExpect(jsonPath("$.totalItems").value(3));
+
+		mvc.perform(authorizedGet(MESSAGES + "?q={q}&page={page}&size=100", member, group.getId(), "đặc tả",
+				Integer.MAX_VALUE))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items", hasSize(0)))
+			.andExpect(jsonPath("$.totalItems").value(3));
+	}
+
+	@Test
+	void leaderAndNewMemberFindOldAndRemovedMembersMessages() throws Exception {
+		long oldMsgId = insert(group, member, "Bản nháp đặc tả", T0);
+		jdbc.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.getId(), member.getId());
+		User newcomer = users.save(new User("Phạm Đức An", "newcomer37@example.com", "test"));
+		memberships.save(new GroupMember(group, newcomer, GroupRole.MEMBER));
+
+		expectIds(leader, group, "đặc tả", oldMsgId);
+		expectIds(newcomer, group, "đặc tả", oldMsgId);
+	}
+
+	@Test
+	void searchStaysInsideGroupForMemberOfBoth() throws Exception {
+		WorkGroup groupB = groups.save(new WorkGroup("Nhóm B #37", null));
+		memberships.save(new GroupMember(groupB, member, GroupRole.MEMBER));
+		long msgA = insert(group, leader, "Họp chốt đặc tả", T0);
+		insert(groupB, member, "Họp chốt đặc tả nhóm B", T0.plusSeconds(60));
+
+		expectIds(member, group, "đặc tả", msgA);
+	}
+
+	@Test
+	void searchBlocksOutsidersAndRemovedMembers() throws Exception {
+		insert(group, leader, "Nội dung khớp từ khóa", T0);
+		User outsider = users.save(new User("Người ngoài", "outsider37@example.com", "test"));
+		User removed = users.save(new User("Cựu thành viên", "removed37@example.com", "test"));
+		memberships.save(new GroupMember(group, removed, GroupRole.MEMBER));
+		jdbc.update("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.getId(), removed.getId());
+
+		for (String keyword : List.of("khớp", "không khớp")) {
+			problem(mvc.perform(authorizedGet(MESSAGES + "?q={q}", outsider, group.getId(), keyword)), 404,
+					"NOT_FOUND");
+			problem(mvc.perform(authorizedGet(MESSAGES + "?q={q}", removed, group.getId(), keyword)), 404,
+					"NOT_FOUND");
+			problem(mvc.perform(authorizedGet(MESSAGES + "?q={q}", member, group.getId() + 1000, keyword)), 404,
+					"NOT_FOUND");
+		}
+		problem(get(MESSAGES + "?q={q}", group.getId(), "khớp"), 401, "UNAUTHORIZED");
+	}
+
+	@Test
+	void rejectsNulInQuery() throws Exception {
+		User outsider = users.save(new User("Người ngoài NUL", "outsider-nul37@example.com", "test"));
+		for (String bad : List.of("\0abc", "a\0bc", "abc\0", "\0")) {
+			invalidParameter(mvc.perform(authorizedGet(MESSAGES + "?q={q}", member, group.getId(), bad)), "q");
+		}
+		invalidParameter(mvc.perform(authorizedGet(MESSAGES + "?q={q}", outsider, group.getId(), "a\0b")), "q");
+	}
+
+	private void expectIds(User actor, WorkGroup target, String q, long... expected) throws Exception {
+		List<Integer> ids = new ArrayList<>();
+		for (long id : expected) {
+			ids.add((int) id);
+		}
+		mvc.perform(authorizedGet(MESSAGES + "?q={q}", actor, target.getId(), q))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[*].id").value(ids))
+			.andExpect(jsonPath("$.totalItems").value(expected.length));
+	}
+
 	private void expectNotFound(User user, Object targetGroupId) throws Exception {
 		problem(mvc.perform(authorizedGet(MESSAGES, user, targetGroupId)), 404, "NOT_FOUND");
 		long before = countMessages();
