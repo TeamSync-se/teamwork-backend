@@ -56,8 +56,9 @@ Mọi API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên t
 | --- | --- |
 | `page` | Tùy chọn, số trang đếm từ `0`, mặc định `0`. |
 | `size` | Tùy chọn, số tin nhắn mỗi trang, từ `1` đến `100`, mặc định `20`. |
+| `q` | Tùy chọn. Chỉ lấy tin nhắn có `content` chứa chuỗi này; không phân biệt hoa thường, có phân biệt dấu (`"bao cao"` không ra `"báo cáo"`). Backend bỏ khoảng trắng hai đầu; bỏ qua hoặc gửi chuỗi trắng thì không lọc. `%`, `_`, `\` được hiểu là ký tự thường. |
 
-Response `200 OK` theo dạng phân trang ở mục 7 của [quy ước chung](conventions.md). Nhóm chưa có tin nhắn hoặc `page` vượt quá tổng số trang trả `200 OK` với `"items": []`.
+Response `200 OK` theo dạng phân trang ở mục 7 của [quy ước chung](conventions.md). Nhóm chưa có tin nhắn, không có tin nào khớp `q`, hoặc `page` vượt quá tổng số trang trả `200 OK` với `"items": []`. Khi lọc theo `q`, `totalItems` và `totalPages` chỉ đếm các tin nhắn khớp (không khớp tin nào thì `"totalItems": 0`).
 
 ```json
 {
@@ -78,7 +79,7 @@ Response `200 OK` theo dạng phân trang ở mục 7 của [quy ước chung](c
 ```
 
 - **Thứ tự phân trang:** `page=0` chứa các tin nhắn mới nhất. Trong mỗi trang, `items` được sắp xếp **mới nhất trước** (`createdAt DESC, id DESC`).
-- **Xử lý ở frontend:** Frontend đảo ngược `items` để hiển thị từ cũ đến mới trong khung chat (mới nhất ở dưới cùng), đồng thời loại bỏ trùng lặp theo `id` khi ghép trang cũ hơn hoặc khi kết hợp với tin nhắn realtime.
+- **Xử lý ở frontend:** Frontend đảo ngược `items` để hiển thị từ cũ đến mới trong khung chat (mới nhất ở dưới cùng), đồng thời loại bỏ trùng lặp theo `id` khi ghép trang cũ hơn hoặc khi kết hợp với tin nhắn realtime. Khi người dùng gõ tìm kiếm, frontend nên chờ người dùng ngừng gõ rồi mới gọi, đưa `page` về `0` khi `q` thay đổi, và không chèn tin nhắn realtime (#17) vào kết quả đang lọc theo `q` (vì tin nhắn realtime không được lọc theo `q`).
 
 ## Luồng màn hình 3.1
 
@@ -92,7 +93,7 @@ Hai API trả lỗi `application/problem+json` theo [quy ước chung](conventio
 
 | HTTP | `code` | Trường hợp |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | `content` thiếu, `null`, rỗng hoặc chỉ toàn khoảng trắng (`"Tin nhắn không được để trống"`), hoặc dài hơn `2000` ký tự sau khi strip; `page < 0` hoặc `size` ngoài `[1, 100]` (`field` là `content`, `page` hoặc `size`). |
+| 400 | `VALIDATION_ERROR` | `content` thiếu, `null`, rỗng hoặc chỉ toàn khoảng trắng (`"Tin nhắn không được để trống"`), hoặc dài hơn `2000` ký tự sau khi strip; `page < 0`, `size` ngoài `[1, 100]`, hoặc `q` chứa ký tự NUL (`%00`) (`field` là `content`, `page`, `size` hoặc `q`). |
 | 400 | `BAD_REQUEST` | `groupId`, `page`, `size` không phải số, hoặc body JSON hỏng. |
 | 401 | `UNAUTHORIZED` | Thiếu JWT, JWT sai hoặc hết hạn. |
 | 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: `"Không tìm thấy nhóm"`). |

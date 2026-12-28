@@ -1,5 +1,6 @@
 package com.teamwork.backend.group.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Size;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
@@ -16,14 +17,16 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 @ValidUpdateGroupRequest
 public record UpdateGroupRequest(
 
-		boolean nameProvided,
+		@Schema(hidden = true) boolean nameProvided,
 
 		@Size(max = 100, message = "Tên nhóm tối đa 100 ký tự")
+		@Schema(minLength = 1, description = "Bỏ khoảng trắng hai đầu; nếu gửi phải là chuỗi có nội dung.")
 		String name,
 
-		boolean descriptionProvided,
+		@Schema(hidden = true) boolean descriptionProvided,
 
 		@Size(max = 500, message = "Mô tả nhóm tối đa 500 ký tự")
+		@Schema(types = { "string", "null" }, description = "Null hoặc chỉ có khoảng trắng sẽ xóa mô tả.")
 		String description) {
 
 	public UpdateGroupRequest {

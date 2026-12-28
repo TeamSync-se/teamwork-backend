@@ -1,5 +1,6 @@
 package com.teamwork.backend.meeting.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
@@ -14,6 +15,8 @@ public record ConfirmMeetingRequest(
 		@JsonDeserialize(using = StrictLongDeserializer.class)
 		Long confirmedSlotId,
 
+		@Schema(types = { "string", "null" }, maxLength = 500,
+				description = "Bỏ qua/null giữ link cũ; chuỗi trắng xóa link; nếu có nội dung cần URL HTTP(S) hợp lệ.")
 		@ExternalLink
 		@JsonDeserialize(using = StrictStringDeserializer.class)
 		String externalLink) {

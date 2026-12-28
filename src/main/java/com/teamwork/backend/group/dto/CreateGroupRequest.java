@@ -1,5 +1,6 @@
 package com.teamwork.backend.group.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -11,10 +12,12 @@ import jakarta.validation.constraints.Size;
  */
 public record CreateGroupRequest(
 
+		@Schema(description = "Bỏ khoảng trắng hai đầu; tên không được trống.")
 		@NotBlank(message = "Tên nhóm không được để trống")
 		@Size(max = 100, message = "Tên nhóm tối đa 100 ký tự")
 		String name,
 
+		@Schema(types = { "string", "null" }, description = "Bỏ khoảng trắng hai đầu; trống thì lưu null.")
 		@Size(max = 500, message = "Mô tả nhóm tối đa 500 ký tự")
 		String description) {
 

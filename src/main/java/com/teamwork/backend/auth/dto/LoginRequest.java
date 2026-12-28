@@ -1,5 +1,6 @@
 package com.teamwork.backend.auth.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -16,6 +17,8 @@ public record LoginRequest(
 		@Email(message = "Email không đúng định dạng")
 		String email,
 
+		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY, minLength = 1,
+				description = "Giữ nguyên từng ký tự. Chỉ kiểm tra không rỗng trước khi xác thực.")
 		@NotEmpty(message = "Mật khẩu không được để trống")
 		String password) {
 

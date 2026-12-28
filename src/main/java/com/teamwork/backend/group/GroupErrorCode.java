@@ -15,8 +15,11 @@ public enum GroupErrorCode implements ErrorCode {
 	/** Email đang có một lời mời chờ xác nhận trong nhóm (#13). */
 	INVITATION_ALREADY_PENDING(HttpStatus.CONFLICT, "Người này đang có lời mời chờ xác nhận trong nhóm"),
 
-	/** Lời mời đã được chấp nhận hoặc từ chối, nên không phản hồi được nữa (#13). */
-	INVITATION_NOT_PENDING(HttpStatus.CONFLICT, "Lời mời đã được xử lý trước đó"),
+	/** Lời mời đã được chấp nhận, từ chối hoặc thu hồi, nên không phản hồi hay thu hồi được nữa (#13, #35). */
+	INVITATION_NOT_PENDING(HttpStatus.CONFLICT, "Lời mời đã được xử lý hoặc đã bị thu hồi"),
+
+	/** Lời mời đã quá hạn xác nhận (#35, UC05 kịch bản 2a). */
+	INVITATION_EXPIRED(HttpStatus.CONFLICT, "Lời mời đã hết hạn"),
 
 	/**
 	 * Loại bỏ người có vai trò Trưởng nhóm, kể cả Trưởng nhóm tự loại chính mình (#14), để nhóm luôn còn Trưởng

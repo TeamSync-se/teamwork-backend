@@ -1,14 +1,15 @@
 # Hợp đồng API: Dashboard tổng hợp hoạt động (F5)
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue backend:** #32 Dashboard cá nhân.
+> **Issue backend:** #32 Dashboard cá nhân, #41 Thống kê tiến độ nhiệm vụ theo thành viên.
 > **Issue frontend:** `TeamSync-se/teamsync-frontend` #27.
-> **Use Case:** UC16 (`FR-23`, `FR-24`). **Màn hình prototype:** 7.1, 7.2.
+> **Use Case:** UC11 (`FR-15`), UC16 (`FR-23`, `FR-24`). **Màn hình prototype:** 7.1, 7.2.
 > Các quy ước chung (định dạng lỗi, cách gửi token, định dạng thời điểm, phân trang, quyền theo nhóm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Issue BE | Cần đăng nhập |
 |---|---|---|---|
 | `GET /api/dashboard` | Lấy dữ liệu Dashboard cá nhân tổng hợp (`FR-23`) hoặc lọc theo một nhóm (`FR-24`) | #32 | Có |
+| `GET /api/groups/{groupId}/member-task-stats` | Thống kê tiến độ nhiệm vụ theo thành viên trong một nhóm (`FR-15`, `FR-23`) | #41 | Có |
 
 ## 1. Quy tắc chung của phân hệ Dashboard
 
@@ -221,7 +222,115 @@ Thứ tự kiểm tra: `401` → lỗi tham số (`400`) → `404`.
 | `400` | `VALIDATION_ERROR` | `page < 0`, `size < 1` hoặc `size > 100`; `errors[].field` là `page` hoặc `size` | Hiện `detail` / kiểm tra tham số phân trang |
 | `404` | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm `groupId` (`detail`: `"Không tìm thấy nhóm"`) | Hiện thông báo không tìm thấy nhóm kèm nút xóa bộ lọc về tổng hợp |
 
-## 3. Luồng sử dụng phía frontend và phạm vi Milestone 1
+## 3. Thống kê tiến độ nhiệm vụ theo thành viên: `GET /api/groups/{groupId}/member-task-stats`
+
+**Issue:** BE #41 · **Use Case:** UC11 (`FR-15`), UC16 (`FR-23`)
+
+Mọi thành viên hiện tại của nhóm (`LEADER`, `MEMBER`) đều gọi được API này (kiểm tra qua `GroupAccessService.requireMember`). API chỉ đọc dữ liệu từ `group_members`, `users` và `tasks`, không hỗ trợ phân trang và không bao gồm biểu đồ lịch sử theo mốc thời gian.
+
+### Tham số đường dẫn (Path)
+
+| Tham số | Bắt buộc | Kiểu | Mô tả |
+|---|---|---|---|
+| `groupId` | Có | Số nguyên (`number`) | ID nhóm cần thống kê tiến độ nhiệm vụ |
+
+### Quy tắc tính số liệu và sắp xếp
+
+- **Phạm vi nhóm (`QĐ02`, `QĐ04`):** Chỉ tính các nhiệm vụ có `tasks.group_id = groupId`; không cộng lẫn nhiệm vụ ở nhóm khác.
+- **5 bộ đếm** (áp dụng cho từng thành viên theo `tasks.assignee_id` và cho `summary`):
+  - `todoCount`: số nhiệm vụ có `status = "TODO"`.
+  - `inProgressCount`: số nhiệm vụ có `status = "IN_PROGRESS"`.
+  - `doneCount`: số nhiệm vụ có `status = "DONE"`.
+  - `totalTasks`: bằng `todoCount + inProgressCount + doneCount`.
+  - `overdueCount`: số nhiệm vụ có `status` thuộc `("TODO", "IN_PROGRESS")` **và** `dueDate < hôm nay` theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`, suy ra từ bean `Clock` chung kể cả khi `Clock` đặt zone UTC). Nhiệm vụ `"DONE"` hoặc có `dueDate == hôm nay` **không** được tính là trễ hạn.
+- **Danh sách `members` (không phân trang):**
+  - Chứa toàn bộ thành viên hiện tại của nhóm; thành viên chưa có nhiệm vụ nào vẫn xuất hiện với cả 5 bộ đếm bằng `0`.
+  - Sắp xếp đồng nhất với `GET /api/groups/{groupId}/members` (#14): `LEADER` đứng đầu, sau đó `joinedAt` tăng dần, rồi `id` dòng `group_members` tăng dần.
+- **Thành viên đã rời hoặc bị loại khỏi nhóm (#14):**
+  - Không xuất hiện trong mảng `members`.
+  - Nhiệm vụ lịch sử của họ trong nhóm chưa được phân công lại **vẫn được tính** trong `summary` để khớp với tổng nhiệm vụ ở `GET /api/groups/{groupId}/tasks` (#23).
+  - > **Lưu ý quan trọng cho frontend:** Tổng từng bộ đếm trên mảng `members` có thể **nhỏ hơn** giá trị tương ứng trong `summary` do nhiệm vụ lịch sử của người đã rời nhóm. Frontend **phải lấy số tổng của nhóm từ `summary`**, không tự cộng dồn từ `members`.
+- **Nhóm chưa có nhiệm vụ nào:** Trả `200 OK` với `summary` toàn bộ là `0`, `members` vẫn chứa đầy đủ thành viên hiện tại với 5 bộ đếm bằng `0`.
+
+### Thành công: `200 OK`
+
+Ví dụ response khi nhóm có 3 thành viên hiện tại (một thành viên chưa có nhiệm vụ) và 1 nhiệm vụ lịch sử `TODO` quá hạn thuộc về người đã rời nhóm (`summary` lớn hơn tổng trên `members` đúng 1 nhiệm vụ `TODO` quá hạn):
+
+```json
+{
+  "groupId": 1,
+  "summary": {
+    "totalTasks": 6,
+    "todoCount": 2,
+    "inProgressCount": 2,
+    "doneCount": 2,
+    "overdueCount": 2
+  },
+  "members": [
+    {
+      "userId": 1,
+      "fullName": "Nguyễn Minh Tuấn",
+      "role": "LEADER",
+      "totalTasks": 3,
+      "todoCount": 1,
+      "inProgressCount": 1,
+      "doneCount": 1,
+      "overdueCount": 1
+    },
+    {
+      "userId": 2,
+      "fullName": "Phạm Đức An",
+      "role": "MEMBER",
+      "totalTasks": 2,
+      "todoCount": 0,
+      "inProgressCount": 1,
+      "doneCount": 1,
+      "overdueCount": 0
+    },
+    {
+      "userId": 3,
+      "fullName": "Lê Thu Hà",
+      "role": "MEMBER",
+      "totalTasks": 0,
+      "todoCount": 0,
+      "inProgressCount": 0,
+      "doneCount": 0,
+      "overdueCount": 0
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Mô tả |
+|---|---|---|
+| `groupId` | `number` | ID nhóm được thống kê |
+| `summary` | `object` | Tổng hợp toàn nhóm (gồm cả nhiệm vụ lịch sử của người đã rời nhóm) |
+| `summary.totalTasks` | `number` | Tổng số nhiệm vụ (`todoCount + inProgressCount + doneCount`) |
+| `summary.todoCount` | `number` | Số nhiệm vụ trạng thái `"TODO"` |
+| `summary.inProgressCount` | `number` | Số nhiệm vụ trạng thái `"IN_PROGRESS"` |
+| `summary.doneCount` | `number` | Số nhiệm vụ trạng thái `"DONE"` |
+| `summary.overdueCount` | `number` | Số nhiệm vụ `"TODO"` hoặc `"IN_PROGRESS"` có `dueDate < hôm nay` (`Asia/Ho_Chi_Minh`) |
+| `members` | `object[]` | Thống kê theo từng thành viên hiện tại (không phân trang) |
+| `members[].userId` | `number` | ID người dùng |
+| `members[].fullName` | `string` | Họ tên hiển thị |
+| `members[].role` | `"LEADER" \| "MEMBER"` | Vai trò hiện tại trong nhóm |
+| `members[].totalTasks` | `number` | Tổng số nhiệm vụ của thành viên (`todoCount + inProgressCount + doneCount`) |
+| `members[].todoCount` | `number` | Số nhiệm vụ trạng thái `"TODO"` của thành viên |
+| `members[].inProgressCount` | `number` | Số nhiệm vụ trạng thái `"IN_PROGRESS"` của thành viên |
+| `members[].doneCount` | `number` | Số nhiệm vụ trạng thái `"DONE"` của thành viên |
+| `members[].overdueCount` | `number` | Số nhiệm vụ trễ hạn của thành viên (cùng quy tắc với `summary.overdueCount`) |
+
+### Lỗi và thứ tự kiểm tra
+
+Thứ tự kiểm tra: `401` → `400` → `404`.
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| `401` | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Xóa token, chuyển về `/login` |
+| `400` | `BAD_REQUEST` | `groupId` không phải số nguyên hợp lệ | Hiện `detail` |
+| `404` | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm / vừa bị loại (`detail`: `"Không tìm thấy nhóm"`) | Hiện thông báo không tìm thấy nhóm |
+
+## 4. Luồng sử dụng phía frontend và phạm vi Milestone 1
 
 ### Luồng màn hình
 

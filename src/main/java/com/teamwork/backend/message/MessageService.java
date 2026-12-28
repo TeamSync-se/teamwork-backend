@@ -6,11 +6,13 @@ import java.util.List;
 
 import com.teamwork.backend.common.access.GroupAccessService;
 import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.common.search.SearchQuery;
 import com.teamwork.backend.message.dto.MessageResponse;
 import com.teamwork.backend.message.dto.SendMessageRequest;
 import com.teamwork.backend.user.User;
 import com.teamwork.backend.user.UserRepository;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -52,16 +54,21 @@ public class MessageService {
 	}
 
 	@Transactional(readOnly = true)
-	public PageResponse<MessageResponse> list(Long groupId, Long userId, int page, int size) {
+	public PageResponse<MessageResponse> list(Long groupId, Long userId, int page, int size, String query) {
+		String content = SearchQuery.normalize(query);
 		this.access.requireMember(groupId, userId);
 		Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
 		if (pageable.getOffset() > Integer.MAX_VALUE) {
 			// JPA không nhận vị trí bắt đầu vượt kiểu int; trả trang rỗng nhưng vẫn giữ đúng totalItems.
-			long total = this.messages.findByGroupId(groupId, PageRequest.of(0, size, NEWEST_FIRST))
-				.getTotalElements();
+			long total = find(groupId, content, PageRequest.of(0, size, NEWEST_FIRST)).getTotalElements();
 			return PageResponse.of(new PageImpl<Message>(List.of(), pageable, total), Message::toResponse);
 		}
-		return PageResponse.of(this.messages.findByGroupId(groupId, pageable), Message::toResponse);
+		return PageResponse.of(find(groupId, content, pageable), Message::toResponse);
+	}
+
+	private Page<Message> find(Long groupId, String content, Pageable pageable) {
+		return content.isEmpty() ? this.messages.findByGroupId(groupId, pageable)
+				: this.messages.findByGroupIdAndContentContainingIgnoreCase(groupId, content, pageable);
 	}
 
 	/**
