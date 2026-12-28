@@ -424,7 +424,7 @@ public class MeetingService {
 		return requestedLink.isEmpty() ? null : requestedLink;
 	}
 
-	private static List<NormalizedSlot> validateAndNormalizeSlots(List<TimeSlotRequest> slotRequests, Instant now) {
+	static List<NormalizedSlot> validateAndNormalizeSlots(List<TimeSlotRequest> slotRequests, Instant now) {
 		List<NormalizedSlot> normalizedSlots = new ArrayList<>(slotRequests.size());
 		Set<NormalizedSlot> seenSlots = new HashSet<>();
 		for (TimeSlotRequest slotRequest : slotRequests) {
@@ -501,7 +501,7 @@ public class MeetingService {
 			.thenComparing(MeetingVoteParticipantResponse::id);
 	}
 
-	private static Comparator<String> vietnameseNameComparator() {
+	static Comparator<String> vietnameseNameComparator() {
 		Collator collator = Collator.getInstance(Locale.of("vi", "VN"));
 		collator.setStrength(Collator.TERTIARY);
 		return (first, second) -> {
@@ -510,7 +510,7 @@ public class MeetingService {
 		};
 	}
 
-	private record NormalizedSlot(Instant startTime, Instant endTime) {
+	record NormalizedSlot(Instant startTime, Instant endTime) {
 
 	}
 

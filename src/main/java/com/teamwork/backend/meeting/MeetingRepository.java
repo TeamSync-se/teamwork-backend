@@ -90,6 +90,74 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
 			""")
 	List<MeetingListRow> findListRowsByIdIn(@Param("meetingIds") Collection<Long> meetingIds);
 
+	@Query("""
+			SELECT u.id AS userId,
+				u.fullName AS userFullName,
+				m.id AS conflictingMeetingId,
+				m.title AS conflictingMeetingTitle,
+				cs.startTime AS confirmedStartTime,
+				cs.endTime AS confirmedEndTime
+			FROM Meeting m
+			JOIN MeetingTimeSlot cs ON cs.id = m.confirmedSlotId
+			JOIN MeetingParticipant mp ON mp.meetingId = m.id
+			JOIN User u ON u.id = mp.userId
+			WHERE m.groupId = :groupId
+			  AND m.status = com.teamwork.backend.meeting.MeetingStatus.CONFIRMED
+			  AND mp.userId IN :userIds
+			  AND cs.endTime > :now
+			  AND cs.startTime < :maxEndTime
+			  AND cs.endTime > :minStartTime
+			""")
+	List<ConfirmedParticipantScheduleRow> findOverlappingConfirmedSchedules(
+			@Param("groupId") Long groupId,
+			@Param("userIds") Collection<Long> userIds,
+			@Param("now") Instant now,
+			@Param("minStartTime") Instant minStartTime,
+			@Param("maxEndTime") Instant maxEndTime);
+
+	@Query("""
+			SELECT u.id AS userId,
+				u.fullName AS userFullName,
+				m.id AS conflictingMeetingId,
+				m.title AS conflictingMeetingTitle,
+				cs.startTime AS confirmedStartTime,
+				cs.endTime AS confirmedEndTime
+			FROM Meeting m
+			JOIN MeetingTimeSlot cs ON cs.id = m.confirmedSlotId
+			JOIN MeetingParticipant mp ON mp.meetingId = m.id
+			JOIN User u ON u.id = mp.userId
+			WHERE m.groupId = :groupId
+			  AND m.id <> :excludeMeetingId
+			  AND m.status = com.teamwork.backend.meeting.MeetingStatus.CONFIRMED
+			  AND mp.userId IN :userIds
+			  AND cs.endTime > :now
+			  AND cs.startTime < :maxEndTime
+			  AND cs.endTime > :minStartTime
+			""")
+	List<ConfirmedParticipantScheduleRow> findOverlappingConfirmedSchedulesExcluding(
+			@Param("groupId") Long groupId,
+			@Param("excludeMeetingId") Long excludeMeetingId,
+			@Param("userIds") Collection<Long> userIds,
+			@Param("now") Instant now,
+			@Param("minStartTime") Instant minStartTime,
+			@Param("maxEndTime") Instant maxEndTime);
+
+	interface ConfirmedParticipantScheduleRow {
+
+		Long getUserId();
+
+		String getUserFullName();
+
+		Long getConflictingMeetingId();
+
+		String getConflictingMeetingTitle();
+
+		Instant getConfirmedStartTime();
+
+		Instant getConfirmedEndTime();
+
+	}
+
 	interface MeetingListRow {
 
 		Long getId();

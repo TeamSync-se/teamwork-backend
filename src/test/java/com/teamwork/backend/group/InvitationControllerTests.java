@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
@@ -53,6 +54,9 @@ class InvitationControllerTests {
 	private static final String INVITATIONS_PATH = "/api/invitations";
 
 	private static final String ISO_UTC_SECONDS = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z";
+
+	/** Thời hạn mặc định của lời mời ({@code INVITATION_TTL}, #35). */
+	private static final Duration TTL = Duration.ofDays(7);
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -127,8 +131,8 @@ class InvitationControllerTests {
 		String body = this.mockMvc.perform(invite(this.leader, this.group.getId(), emailJson("invitee@example.com")))
 			.andExpect(status().isCreated())
 			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
-			// Đúng 5 trường của hợp đồng, không có họ tên người được mời
-			.andExpect(jsonPath("$.*", hasSize(5)))
+			// Đúng 6 trường của hợp đồng, không có họ tên người được mời
+			.andExpect(jsonPath("$.*", hasSize(6)))
 			.andExpect(jsonPath("$.id").isNumber())
 			.andExpect(jsonPath("$.groupId").value(this.group.getId()))
 			.andExpect(jsonPath("$.inviteeEmail").value("invitee@example.com"))
@@ -150,6 +154,9 @@ class InvitationControllerTests {
 		// Thời điểm trả về giống hệt thời điểm đọc lại từ CSDL
 		assertThat(((Timestamp) saved.get("created_at")).toInstant())
 			.isEqualTo(Instant.parse(JsonPath.read(body, "$.sentAt")));
+		// Hạn xác nhận = thời điểm gửi + INVITATION_TTL (mặc định 7 ngày, #35)
+		assertThat(Instant.parse(JsonPath.<String>read(body, "$.expiresAt")))
+			.isEqualTo(Instant.parse(JsonPath.<String>read(body, "$.sentAt")).plus(TTL));
 		// Người được mời chưa vào nhóm cho đến khi chấp nhận
 		assertThat(this.groupMemberRepository.findRole(this.group.getId(), this.invitee.getId())).isEmpty();
 	}
@@ -345,14 +352,14 @@ class InvitationControllerTests {
 	void listReturnsOnlyOwnPendingInvitationsNewestFirst() throws Exception {
 		Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 		Invitation newer = this.invitationRepository.save(new Invitation(this.otherGroup, this.otherLeader,
-				"invitee@example.com", now.minus(1, ChronoUnit.DAYS)));
+				"invitee@example.com", now.minus(1, ChronoUnit.DAYS), TTL));
 		Invitation older = this.invitationRepository
-			.save(new Invitation(this.group, this.leader, "invitee@example.com", now.minus(2, ChronoUnit.DAYS)));
+			.save(new Invitation(this.group, this.leader, "invitee@example.com", now.minus(2, ChronoUnit.DAYS), TTL));
 		// Không có trong danh sách: lời mời đã từ chối (dù mới nhất) và lời mời gửi tới người khác
-		Invitation declined = new Invitation(this.group, this.leader, "invitee@example.com", now);
+		Invitation declined = new Invitation(this.group, this.leader, "invitee@example.com", now, TTL);
 		declined.decline();
 		this.invitationRepository.save(declined);
-		this.invitationRepository.save(new Invitation(this.group, this.leader, "outsider@example.com", now));
+		this.invitationRepository.save(new Invitation(this.group, this.leader, "outsider@example.com", now, TTL));
 
 		this.mockMvc.perform(get(INVITATIONS_PATH).header(AUTHORIZATION, bearerTokenOf(this.invitee)))
 			.andExpect(status().isOk())
@@ -361,7 +368,7 @@ class InvitationControllerTests {
 			.andExpect(jsonPath("$[0].id").value(newer.getId()))
 			.andExpect(jsonPath("$[1].id").value(older.getId()))
 			// Đúng các trường của hợp đồng
-			.andExpect(jsonPath("$[0].*", hasSize(4)))
+			.andExpect(jsonPath("$[0].*", hasSize(5)))
 			.andExpect(jsonPath("$[0].group.*", hasSize(3)))
 			.andExpect(jsonPath("$[0].inviter.*", hasSize(2)))
 			.andExpect(jsonPath("$[0].group.id").value(this.otherGroup.getId()))
@@ -370,6 +377,7 @@ class InvitationControllerTests {
 			.andExpect(jsonPath("$[0].inviter.id").value(this.otherLeader.getId()))
 			.andExpect(jsonPath("$[0].inviter.fullName").value("Võ Thị Lan"))
 			.andExpect(jsonPath("$[0].sentAt").value(now.minus(1, ChronoUnit.DAYS).toString()))
+			.andExpect(jsonPath("$[0].expiresAt").value(now.minus(1, ChronoUnit.DAYS).plus(TTL).toString()))
 			.andExpect(jsonPath("$[1].group.id").value(this.group.getId()))
 			.andExpect(jsonPath("$[1].group.name").value("Đồ án Công nghệ phần mềm"))
 			.andExpect(jsonPath("$[1].group.description").value("Không gian làm việc môn học SE104"))
@@ -490,7 +498,7 @@ class InvitationControllerTests {
 				.andExpect(status().isConflict())
 				.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
 				.andExpect(jsonPath("$.code").value("INVITATION_NOT_PENDING"))
-				.andExpect(jsonPath("$.detail").value("Lời mời đã được xử lý trước đó"));
+				.andExpect(jsonPath("$.detail").value("Lời mời đã được xử lý hoặc đã bị thu hồi"));
 		}
 		assertThat(statusOf(acceptedId)).isEqualTo("ACCEPTED");
 		assertThat(memberRowsOf(this.invitee)).isEqualTo(1);
@@ -513,7 +521,7 @@ class InvitationControllerTests {
 	@Test
 	void acceptingWhileAlreadyMemberReturns409() throws Exception {
 		Invitation invitation = this.invitationRepository
-			.save(new Invitation(this.group, this.leader, "member@example.com", Instant.now()));
+			.save(new Invitation(this.group, this.leader, "member@example.com", Instant.now(), TTL));
 
 		this.mockMvc.perform(respond(this.member, invitation.getId(), "accept"))
 			.andExpect(status().isConflict())
@@ -540,7 +548,8 @@ class InvitationControllerTests {
 		return Stream.of(
 				post("/api/groups/1/invitations").contentType(MediaType.APPLICATION_JSON)
 					.content(emailJson("invitee@example.com")),
-				get(INVITATIONS_PATH), post(INVITATIONS_PATH + "/1/accept"), post(INVITATIONS_PATH + "/1/decline"));
+				get(INVITATIONS_PATH), post(INVITATIONS_PATH + "/1/accept"), post(INVITATIONS_PATH + "/1/decline"),
+				get("/api/groups/1/invitations"), post("/api/groups/1/invitations/1/revoke"));
 	}
 
 	@ParameterizedTest
