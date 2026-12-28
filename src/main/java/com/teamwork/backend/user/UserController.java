@@ -55,6 +55,12 @@ public class UserController {
 
 	@PutMapping("/me/password")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Đổi mật khẩu của tôi",
+			description = "Token đăng nhập đã phát hành vẫn còn hiệu lực tới khi hết hạn.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu sai mật khẩu hiện tại, mật khẩu mới sai quy tắc, "
+					+ "không khớp xác nhận hoặc trùng mật khẩu hiện tại.")
+	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
 	public void changePassword(@CurrentUserId Long userId, @Valid @RequestBody ChangePasswordRequest request) {
 		this.passwordService.changePassword(userId, request);
 	}

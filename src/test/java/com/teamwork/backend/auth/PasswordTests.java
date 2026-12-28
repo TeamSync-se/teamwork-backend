@@ -52,6 +52,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
@@ -118,6 +119,9 @@ class PasswordTests {
 	@Autowired
 	private MutableClock clock;
 
+	@Autowired
+	private Environment environment;
+
 	private User user;
 
 	@BeforeEach
@@ -130,6 +134,15 @@ class PasswordTests {
 	void cleanUp() {
 		awaitMailQueue();
 		this.users.deleteAll();
+	}
+
+	/**
+	 * Devtools tự bật mục này và in mật khẩu bị từ chối ra log. Devtools không chạy trong test nên kiểm tra thẳng cấu hình:
+	 * phải tắt tường minh thì mới thắng giá trị mặc định của devtools.
+	 */
+	@Test
+	void rejectedValuesAreNotLoggedEvenWithDevtools() {
+		assertThat(this.environment.getProperty("spring.mvc.log-resolved-exception")).isEqualTo("false");
 	}
 
 	// Đổi mật khẩu

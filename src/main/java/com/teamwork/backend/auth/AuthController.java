@@ -61,12 +61,24 @@ public class AuthController {
 
 	@PostMapping("/forgot-password")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Yêu cầu gửi email đặt lại mật khẩu",
+			description = "Luôn trả 204 khi email đúng định dạng, kể cả khi email không có tài khoản. "
+					+ "Mỗi tài khoản nhận tối đa 1 email mỗi 60 giây.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu email trống hoặc sai định dạng.")
+	@SecurityRequirements
 	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
 		this.passwordService.requestReset(request);
 	}
 
 	@PostMapping("/reset-password")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Đặt lại mật khẩu bằng token trong email",
+			description = "Token hết hạn sau 30 phút và chỉ dùng được một lần. Không trả token đăng nhập.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu mật khẩu mới sai quy tắc, không khớp xác nhận "
+					+ "hoặc trùng mật khẩu hiện tại; INVALID_RESET_TOKEN nếu token không dùng được.")
+	@SecurityRequirements
 	public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
 		this.passwordService.resetPassword(request);
 	}
