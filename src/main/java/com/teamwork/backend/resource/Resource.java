@@ -66,6 +66,10 @@ public class Resource {
 		return this.fileName;
 	}
 
+	String getContentType() {
+		return this.contentType;
+	}
+
 	/** Chỉ dùng trong backend để làm việc với R2; không đưa ra response. */
 	String getStorageKey() {
 		return this.storageKey;

@@ -95,6 +95,19 @@ public class ResourceController {
 		return this.service.createDownloadUrl(groupId, resourceId, userId);
 	}
 
+	@GetMapping("/{resourceId}/preview-url")
+	@Operation(summary = "Lấy liên kết xem trước tài nguyên",
+			description = "Trả URL tạm thời, có hạn 5 phút, trong JSON. Chỉ hỗ trợ PNG, JPG và PDF.")
+	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu groupId hoặc resourceId không phải số nguyên; PREVIEW_NOT_SUPPORTED nếu tệp không phải PNG, JPG hoặc PDF.")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND — không tìm thấy nhóm/tài nguyên hoặc người gọi không thuộc nhóm.")
+	@ApiResponse(responseCode = "500", description = "INTERNAL_ERROR — lỗi không lường trước ở backend.")
+	public ResourceDownloadUrlResponse previewUrl(@PathVariable Long groupId, @PathVariable Long resourceId,
+			@CurrentUserId Long userId) {
+		return this.service.createPreviewUrl(groupId, resourceId, userId);
+	}
+
 	/** Chỉ mô tả các phần multipart mà client gửi; controller vẫn dùng chung bộ kiểm tra tải tệp. */
 	@Schema(name = "ResourceUploadForm")
 	record UploadForm(

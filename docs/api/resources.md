@@ -6,6 +6,7 @@
 | `GET /api/groups/{groupId}/resources` | Danh sách tài nguyên của nhóm, có phân trang và tìm theo tên tệp | 4.1 |
 | `GET /api/groups/{groupId}/resources/{resourceId}` | Thông tin một tài nguyên | 4.3 |
 | `GET /api/groups/{groupId}/resources/{resourceId}/download-url` | Xin URL tải tệp xuống, có hạn 5 phút | 4.1, 4.3 |
+| `GET /api/groups/{groupId}/resources/{resourceId}/preview-url` | Xin URL xem trước ảnh hoặc PDF, có hạn 5 phút | 4.3 |
 
 Mọi API cần JWT của thành viên nhóm. Trưởng nhóm và thành viên thường có quyền như nhau: tải lên, xem và tải xuống mọi tài nguyên của nhóm, kể cả tài nguyên do người khác tải lên (QĐ04). Không API nào trả khóa lưu trữ hay đường dẫn cố định tới tệp.
 
@@ -113,9 +114,22 @@ Nút "Tải xuống" ở màn 4.1 và 4.3 gọi `GET /api/groups/{groupId}/resou
 - URL đã cấp vẫn dùng được đến khi hết hạn, kể cả khi người nhận vừa bị loại khỏi nhóm. Lần xin URL kế tiếp của người đó nhận `404`.
 - `url` không phải đường dẫn cố định của tệp: không lưu vào dữ liệu khác hay gửi cho người khác.
 
+## URL xem trước
+
+Nút "Xem trước nhanh" ở màn 4.3 gọi `GET /api/groups/{groupId}/resources/{resourceId}/preview-url`. Backend kiểm tra quyền, sự tồn tại và định dạng rồi ký một URL chỉ đọc được đúng tệp đó trên Cloudflare R2, có hạn 5 phút. API chỉ hỗ trợ ảnh PNG, JPG (`image/png`, `image/jpeg`) và tệp PDF (`application/pdf`) theo `contentType` đã lưu. Response có cấu trúc giống `download-url`, nhưng URL trả header `Content-Disposition: inline` kèm `Content-Type` để trình duyệt hiển thị trực tiếp thay vì tải về.
+
+- Frontend ẩn hoặc hiện nút "Xem trước nhanh" dựa theo `contentType` của tài nguyên (`image/png`, `image/jpeg`, `application/pdf`).
+- Chỉ gọi API khi người dùng mở khung xem trước. Không lưu `url` để dùng sau: quá `expiresAt` thì R2 từ chối URL và cần gọi lại API.
+- Với ảnh, hiển thị bằng thẻ `<img>` và xử lý tệp hỏng bằng `onError`.
+- Với PDF, hiển thị bằng thẻ `<iframe>`. Vì `<iframe>` không phát hiện được lỗi tải tệp, luôn đặt kèm nút "Tải xuống" bên cạnh.
+- Backend ký URL mà không hỏi R2 trước, nên tệp bị thiếu hoặc hỏng chỉ lộ ra khi trình duyệt tải `url`.
+- Trên thiết bị di động, với PDF hãy dùng nút "Tải xuống" thay cho khung xem trước (Chrome trên Android không có trình xem PDF nhúng); ảnh vẫn dùng `<img>`.
+- Bucket không cần mở CORS cho cách này (nếu dùng PDF.js thì mới cần mở CORS).
+- URL đã cấp vẫn dùng được đến khi hết hạn, kể cả khi người nhận vừa bị loại khỏi nhóm.
+
 ## Xử lý lỗi ở màn 4.1 và 4.3
 
-Ba API trên trả lỗi `application/problem+json` theo [quy ước chung](conventions.md).
+Bốn API trên trả lỗi `application/problem+json` theo [quy ước chung](conventions.md).
 
 | HTTP | `code` | Trường hợp |
 | --- | --- | --- |
@@ -124,4 +138,5 @@ Ba API trên trả lỗi `application/problem+json` theo [quy ước chung](conv
 | 401 | `UNAUTHORIZED` | Thiếu JWT, JWT sai hoặc hết hạn. |
 | 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: "Không tìm thấy nhóm"). Frontend hiển thị trang "Không tìm thấy nhóm". |
 | 404 | `NOT_FOUND` | `resourceId` không tồn tại hoặc thuộc nhóm khác (`detail`: "Không tìm thấy tài nguyên"). Frontend hiển thị `detail` rồi quay về danh sách tài nguyên. |
+| 400 | `PREVIEW_NOT_SUPPORTED` | `preview-url` được gọi cho tệp không phải PNG, JPG hoặc PDF (`detail`: "Chỉ xem trước được ảnh PNG, JPG và tệp PDF"). Chỉ kiểm tra sau quyền thành viên và sự tồn tại của tài nguyên. |
 | 500 | `INTERNAL_ERROR` | Backend gặp lỗi khi đọc tài nguyên hoặc ký URL. |

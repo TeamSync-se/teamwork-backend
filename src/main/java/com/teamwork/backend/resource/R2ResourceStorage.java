@@ -61,11 +61,28 @@ class R2ResourceStorage implements ResourceStorage {
 	@Override
 	public ResourceDownloadUrlResponse presignDownload(String key, String fileName, Duration ttl) {
 		// filename* giữ đúng tên có dấu; filename là bản ASCII cho trình duyệt cũ.
-		String disposition = ContentDisposition.attachment().filename(fileName, StandardCharsets.UTF_8).build()
-			.toString();
+		ContentDisposition disposition = ContentDisposition.attachment().filename(fileName, StandardCharsets.UTF_8)
+			.build();
+		return presign(key, disposition, null, ttl);
+	}
+
+	@Override
+	public ResourceDownloadUrlResponse presignPreview(String key, String fileName, String contentType, Duration ttl) {
+		ContentDisposition disposition = ContentDisposition.inline().filename(fileName, StandardCharsets.UTF_8)
+			.build();
+		return presign(key, disposition, contentType, ttl);
+	}
+
+	private ResourceDownloadUrlResponse presign(String key, ContentDisposition disposition, String contentType,
+			Duration ttl) {
 		PresignedGetObjectRequest presigned = this.presigner.presignGetObject(request -> request
 			.signatureDuration(ttl)
-			.getObjectRequest(get -> get.bucket(this.bucket).key(key).responseContentDisposition(disposition)));
+			.getObjectRequest(get -> {
+				get.bucket(this.bucket).key(key).responseContentDisposition(disposition.toString());
+				if (contentType != null) {
+					get.responseContentType(contentType);
+				}
+			}));
 		// R2 tính hạn từ X-Amz-Date, vốn đã bỏ phần lẻ của giây, nên URL hết hiệu lực đúng ở giây tròn này.
 		return new ResourceDownloadUrlResponse(presigned.url().toString(),
 				presigned.expiration().truncatedTo(ChronoUnit.SECONDS));
