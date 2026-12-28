@@ -119,7 +119,7 @@ Ba API trên trả lỗi `application/problem+json` theo [quy ước chung](conv
 
 | HTTP | `code` | Trường hợp |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | `page` âm, hoặc `size` ngoài khoảng 1 đến 100. `field` trong `errors` là `page` hoặc `size`. |
+| 400 | `VALIDATION_ERROR` | `page` âm, `size` ngoài khoảng 1 đến 100, hoặc `q` chứa ký tự NUL (`%00`). `field` trong `errors` là `page`, `size` hoặc `q`. |
 | 400 | `BAD_REQUEST` | `groupId`, `resourceId`, `page` hoặc `size` không phải số. |
 | 401 | `UNAUTHORIZED` | Thiếu JWT, JWT sai hoặc hết hạn. |
 | 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm, kể cả vừa bị loại (`detail`: "Không tìm thấy nhóm"). Frontend hiển thị trang "Không tìm thấy nhóm". |

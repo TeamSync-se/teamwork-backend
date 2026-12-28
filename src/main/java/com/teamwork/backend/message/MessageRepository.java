@@ -15,6 +15,10 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
 	@EntityGraph(attributePaths = "sender")
 	Page<Message> findByGroupId(Long groupId, Pageable pageable);
 
+	/** Spring Data tự thoát {@code %} và {@code _} trong {@code content}, nên chúng được so như ký tự thường. */
+	@EntityGraph(attributePaths = "sender")
+	Page<Message> findByGroupIdAndContentContainingIgnoreCase(Long groupId, String content, Pageable pageable);
+
 	@EntityGraph(attributePaths = "sender")
 	List<Message> findByGroupIdAndCreatedAtGreaterThanEqual(Long groupId, Instant from, Pageable pageable);
 
