@@ -17,6 +17,9 @@ import jakarta.persistence.Table;
  * <p>
  * Email luôn được lưu ở dạng chữ thường; service chuẩn hóa bằng {@link #normalizeEmail(String)} trước khi tạo entity
  * và trước khi tìm theo email.
+ * <p>
+ * Hibernate ghi toàn bộ cột khi cập nhật, nên mọi thao tác sửa {@code User} phải đọc bằng
+ * {@link UserRepository#findByIdForUpdate(Long)} để tránh ghi đè thay đổi đồng thời (cả #36).
  */
 @Entity
 @Table(name = "users")
@@ -50,6 +53,9 @@ public class User {
 	@Column(name = "password_hash", nullable = false)
 	private String passwordHash;
 
+	@Column(name = "avatar_key", length = 500)
+	private String avatarKey;
+
 	/**
 	 * Cột {@code created_at} có kiểu {@code TIMESTAMP} (không kèm múi giờ). Hibernate gửi {@code Instant} theo
 	 * giờ UTC, nên giá trị lưu là giờ UTC dù máy chạy backend ở múi giờ nào ({@code AuthControllerTests}
@@ -78,6 +84,10 @@ public class User {
 		this.fullName = fullName;
 	}
 
+	public void changeAvatarKey(String avatarKey) {
+		this.avatarKey = avatarKey;
+	}
+
 	public Long getId() {
 		return this.id;
 	}
@@ -92,6 +102,10 @@ public class User {
 
 	public String getPasswordHash() {
 		return this.passwordHash;
+	}
+
+	public String getAvatarKey() {
+		return this.avatarKey;
 	}
 
 	public Instant getCreatedAt() {

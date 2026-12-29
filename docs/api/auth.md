@@ -1,7 +1,7 @@
 # Hợp đồng API: đăng ký, đăng nhập và thông tin cá nhân
 
 > **Hiệu lực:** khi được merge vào `main`. Muốn thay đổi thì mở pull request theo mục 8 của [conventions.md](conventions.md).
-> **Issue:** #8 Đăng ký, #9 Đăng nhập, #10 Thông tin cá nhân. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký, 1.3 Thông tin cá nhân, 1.4 Chỉnh sửa thông tin cá nhân.
+> **Issue:** #8 Đăng ký, #9 Đăng nhập, #10 Thông tin cá nhân, #69 Ảnh đại diện. **Use Case:** UC01, UC02. **Màn hình prototype:** 1.1 Đăng nhập, 1.2 Đăng ký, 1.3 Thông tin cá nhân, 1.4 Chỉnh sửa thông tin cá nhân.
 > Các quy ước chung (định dạng lỗi, cách gửi token, định dạng thời điểm) nằm ở [conventions.md](conventions.md).
 
 | API | Mục đích | Cần đăng nhập |
@@ -10,6 +10,8 @@
 | `POST /api/auth/login` | Đăng nhập, nhận token | Không |
 | `GET /api/users/me` | Lấy thông tin người đang đăng nhập | Có |
 | `PATCH /api/users/me` | Sửa họ tên của người đang đăng nhập | Có |
+| `POST /api/users/me/avatar` | Đặt hoặc thay thế ảnh đại diện | Có |
+| `DELETE /api/users/me/avatar` | Xóa ảnh đại diện | Có |
 
 ## 1. Đăng ký: `POST /api/auth/register`
 
@@ -42,7 +44,8 @@ Frontend nên kiểm tra trước các quy tắc này để báo lỗi ngay trê
   "id": 1,
   "fullName": "Nguyễn Văn A",
   "email": "a@example.com",
-  "createdAt": "2026-11-13T08:30:00Z"
+  "createdAt": "2026-11-13T08:30:00Z",
+  "avatarUrl": null
 }
 ```
 
@@ -129,7 +132,7 @@ Sai email và sai mật khẩu trả **cùng một** thông điệp, để ngư�
 
 ## 3. Thông tin cá nhân
 
-Hai API dưới đây luôn làm việc với tài khoản của **người đang đăng nhập**, xác định từ token. Không có API xem hay sửa thông tin của người khác.
+Bốn API dưới đây luôn làm việc với tài khoản của **người đang đăng nhập**, xác định từ token. Không có API xem hay sửa thông tin của người khác.
 
 ### 3.1. Xem: `GET /api/users/me`
 
@@ -142,11 +145,14 @@ Dùng cho màn hình 1.3, và để lấy họ tên sau khi đăng nhập. Gửi
   "id": 1,
   "fullName": "Nguyễn Văn A",
   "email": "a@example.com",
-  "createdAt": "2026-11-13T08:30:00Z"
+  "createdAt": "2026-11-13T08:30:00Z",
+  "avatarUrl": "https://...r2.cloudflarestorage.com/.../avatars/uuid?X-Amz-Expires=3600&X-Amz-Signature=..."
 }
 ```
 
-Chưa có ảnh đại diện: frontend hiện chữ cái đầu của họ tên. Khi làm ảnh đại diện (issue riêng, sau #18), backend sẽ thêm trường vào response này theo quy tắc "thêm trường không cần báo trước" ở mục 8 của [conventions.md](conventions.md).
+- `avatarUrl` là URL đã ký tạm thời trên R2 (hết hạn sau **1 giờ**), hoặc `null` khi người dùng chưa có ảnh đại diện (frontend hiển thị chữ cái đầu của họ tên).
+- Mỗi lần gọi API sẽ nhận một `avatarUrl` khác nhau, nên **không** lưu URL này lâu dài.
+- Nếu thẻ `<img>` tải `avatarUrl` bị lỗi, frontend gọi lại `GET /api/users/me` **một lần** để lấy URL mới; nếu vẫn lỗi thì hiển thị chữ cái đầu của họ tên.
 
 #### Lỗi
 
@@ -182,7 +188,8 @@ Trả thông tin tài khoản sau khi sửa, cùng dạng với `GET /api/users/
   "id": 1,
   "fullName": "Nguyễn Văn An",
   "email": "a@example.com",
-  "createdAt": "2026-11-13T08:30:00Z"
+  "createdAt": "2026-11-13T08:30:00Z",
+  "avatarUrl": "https://...r2.cloudflarestorage.com/.../avatars/uuid?X-Amz-Expires=3600&X-Amz-Signature=..."
 }
 ```
 
@@ -214,6 +221,44 @@ Ví dụ lỗi `400`:
 }
 ```
 
+### 3.3. Đặt hoặc thay thế ảnh đại diện: `POST /api/users/me/avatar`
+
+Dùng cho màn hình 1.4 (FR-03, #69). Gửi kèm header `Authorization: Bearer <accessToken>` và body dạng `multipart/form-data`. Khi gửi bằng `FormData` trên trình duyệt, **không** tự đặt header `Content-Type` để trình duyệt tự thêm `boundary`.
+
+#### Gửi lên
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `file` | Có | Đúng 1 tệp ảnh định dạng JPG hoặc PNG (kiểm tra theo nội dung tệp, không tin phần mở rộng hay `Content-Type` do client gửi), dung lượng tối đa 5 MiB (`5.242.880` byte) |
+
+#### Thành công: `200 OK`
+
+Trả thông tin tài khoản sau khi cập nhật (cùng dạng với `GET /api/users/me`), với `avatarUrl` là URL đã ký cho ảnh mới. Thay đổi ảnh đại diện có hiệu lực ngay lập tức.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | Thiếu `file`, gửi nhiều hơn 1 tệp, tệp rỗng hoặc không phải JPG/PNG | Lỗi trong `errors` trên trường `file` |
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+| 413 | `PAYLOAD_TOO_LARGE` | Tệp vượt quá 5 MiB | `detail` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Request không phải `multipart/form-data` | `detail` |
+| 502 / 503 | `EXTERNAL_SERVICE_ERROR` | Dịch vụ lưu trữ ảnh (R2) lỗi hoặc không phản hồi | `detail` |
+
+### 3.4. Xóa ảnh đại diện: `DELETE /api/users/me/avatar`
+
+Dùng cho màn hình 1.4 (FR-03, #69). Gửi kèm header `Authorization: Bearer <accessToken>`, không có body. Nếu tài khoản chưa có ảnh đại diện, API vẫn thành công. Thay đổi có hiệu lực ngay lập tức.
+
+#### Thành công: `200 OK`
+
+Trả thông tin tài khoản sau khi xóa (cùng dạng với `GET /api/users/me`), với `avatarUrl` là `null`.
+
+#### Lỗi
+
+| HTTP | `code` | Khi nào | Frontend hiển thị |
+|---|---|---|---|
+| 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
+
 ## 4. Luồng sử dụng phía frontend
 
 1. **Đăng ký (màn hình 1.2):** gọi `POST /api/auth/register`.
@@ -223,7 +268,7 @@ Ví dụ lỗi `400`:
 2. **Đăng nhập (màn hình 1.1):** gọi `POST /api/auth/login`.
    - `200`: lưu token theo mục 5, gọi `GET /api/users/me` để lấy họ tên, rồi vào Dashboard.
    - `401` với mã `INVALID_CREDENTIALS`: hiện `detail` trên form, giữ nguyên email đã nhập.
-3. **Thông tin cá nhân (màn hình 1.3, 1.4):** gọi `GET /api/users/me` để hiển thị; khi nhấn "Lưu thay đổi" thì gọi `PATCH /api/users/me`.
+3. **Thông tin cá nhân (màn hình 1.3, 1.4):** gọi `GET /api/users/me` để hiển thị; khi nhấn "Lưu thay đổi" thì gọi `PATCH /api/users/me`. Việc đổi hoặc xóa ảnh đại diện qua `POST` / `DELETE /api/users/me/avatar` có hiệu lực ngay lập tức; nút "Hủy" trên màn hình 1.4 chỉ bỏ phần thay đổi họ tên chưa lưu, không hoàn tác ảnh đại diện.
    - `200`: cập nhật họ tên đang hiển thị theo response, quay lại màn hình Thông tin cá nhân.
    - `400` với mã `VALIDATION_ERROR`: hiện lỗi dưới ô họ tên theo `errors[].field`.
 4. **Các API khác:** luôn gửi header `Authorization`. Nhận `401` thì xóa token và chuyển về trang Đăng nhập.
