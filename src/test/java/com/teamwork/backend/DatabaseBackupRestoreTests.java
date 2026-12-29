@@ -529,6 +529,39 @@ class DatabaseBackupRestoreTests {
 		assertThat(otherFlywayRes.getExitCode()).as("Archive của ứng dụng Flyway khác phải bị từ chối").isNotZero();
 		assertThat(otherFlywayRes.getStderr()).contains("V1__create_users_table.sql");
 		assertSentinelUnchanged(targetDb);
+
+		// 5. Dump TeamSync thiếu dữ liệu (TABLE DATA) của một bảng nghiệp vụ (--exclude-table-data=public.tasks),
+		// dù có .sha256 khớp và vẫn có đủ users + flyway_schema_history.
+		String excludeTaskDataDump = workDir + "/exclude_tasks_data.dump";
+		createDumpWithChecksum(
+				excludeTaskDataDump, "--format=custom", "--schema=public", "--exclude-table-data=public.tasks",
+				SOURCE_DB);
+		ExecResult excludeTaskDataRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				excludeTaskDataDump);
+		assertThat(excludeTaskDataRes.getExitCode())
+			.as("Dump thiếu TABLE DATA của public.tasks phải bị từ chối")
+			.isNotZero();
+		assertThat(excludeTaskDataRes.getStderr()).contains("TABLE DATA", "tasks");
+		assertSentinelUnchanged(targetDb);
+
+		// 6. Dump TeamSync thiếu cả cấu trúc lẫn dữ liệu của một bảng nghiệp vụ (--exclude-table=public.tasks),
+		// dù flyway_schema_history đã ghi nhận migration V202611291909__create_tasks_table.sql và .sha256 khớp.
+		String excludeTaskDump = workDir + "/exclude_tasks.dump";
+		createDumpWithChecksum(
+				excludeTaskDump, "--format=custom", "--schema=public", "--exclude-table=public.tasks", SOURCE_DB);
+		ExecResult excludeTaskRes = runScript(
+				RESTORE_SCRIPT_CONTAINER,
+				Map.of("PGDATABASE", targetDb),
+				"--yes",
+				excludeTaskDump);
+		assertThat(excludeTaskRes.getExitCode())
+			.as("Dump thiếu bảng public.tasks đã có trong flyway_schema_history phải bị từ chối")
+			.isNotZero();
+		assertThat(excludeTaskRes.getStderr()).contains("tasks", "V202611291909__create_tasks_table.sql");
+		assertSentinelUnchanged(targetDb);
 	}
 
 	@Test

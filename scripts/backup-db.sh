@@ -128,57 +128,143 @@ if [[ ! -s "$tmp_dump" ]]; then
     exit 1
 fi
 
-pg_restore --list "$tmp_dump" > "$tmp_toc"
-if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$tmp_toc"; then
-    echo "Lỗi: tệp sao lưu không chứa bảng public.flyway_schema_history." >&2
-    exit 1
-fi
-if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$tmp_toc"; then
-    echo "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history." >&2
-    exit 1
-fi
-if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$tmp_toc"; then
-    echo "Lỗi: tệp sao lưu không chứa bảng public.users." >&2
-    exit 1
-fi
-if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$tmp_toc"; then
-    echo "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.users." >&2
-    exit 1
-fi
+validate_teamsync_archive() {
+    local toc_path="$1"
+    local archive_path="$2"
+    local history_sql="$3"
 
-pg_restore --data-only --schema=public --table=flyway_schema_history -f "$tmp_history" "$tmp_dump"
-if ! awk -F'\t' '
-    /^COPY public\.flyway_schema_history \(/ {
-        in_copy = 1
-        script_idx = 0
-        success_idx = 0
-        header = $0
-        sub(/^COPY public\.flyway_schema_history \(/, "", header)
-        sub(/\) FROM stdin;[[:space:]]*$/, "", header)
-        n = split(header, cols, /,[[:space:]]*/)
-        for (i = 1; i <= n; i++) {
-            gsub(/^"|"$/, "", cols[i])
-            if (cols[i] == "script") script_idx = i
-            if (cols[i] == "success") success_idx = i
+    if ! awk '
+        function unquote(s) {
+            gsub(/^"|"$/, "", s)
+            return s
         }
-        next
-    }
-    in_copy && $0 == "\\." {
-        in_copy = 0
-        next
-    }
-    in_copy && script_idx > 0 && success_idx > 0 {
-        if ($script_idx == "V1__create_users_table.sql" && $success_idx == "t") {
-            found = 1
+        $1 ~ /^[0-9]+;$/ && $4 == "TABLE" && unquote($5) == "public" {
+            has_table[unquote($6)] = 1
+            next
         }
-    }
-    END {
-        exit (found ? 0 : 1)
-    }
-' "$tmp_history"; then
-    echo "Lỗi: tệp sao lưu không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công)." >&2
-    exit 1
-fi
+        $1 ~ /^[0-9]+;$/ && $4 == "TABLE" && $5 == "DATA" && unquote($6) == "public" {
+            has_data[unquote($7)] = 1
+            next
+        }
+        END {
+            err = 0
+            if (!("flyway_schema_history" in has_table)) {
+                print "Lỗi: tệp sao lưu không chứa bảng public.flyway_schema_history." > "/dev/stderr"
+                err = 1
+            }
+            if (!("flyway_schema_history" in has_data)) {
+                print "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history." > "/dev/stderr"
+                err = 1
+            }
+            if (!("users" in has_table)) {
+                print "Lỗi: tệp sao lưu không chứa bảng public.users." > "/dev/stderr"
+                err = 1
+            }
+            if (!("users" in has_data)) {
+                print "Lỗi: tệp sao lưu không chứa dữ liệu (TABLE DATA) của public.users." > "/dev/stderr"
+                err = 1
+            }
+            for (tbl in has_table) {
+                if (!(tbl in has_data)) {
+                    print "Lỗi: tệp sao lưu thiếu dữ liệu (TABLE DATA) cho bảng public." tbl "." > "/dev/stderr"
+                    err = 1
+                }
+            }
+            for (tbl in has_data) {
+                if (!(tbl in has_table)) {
+                    print "Lỗi: tệp sao lưu thiếu định nghĩa TABLE cho TABLE DATA public." tbl "." > "/dev/stderr"
+                    err = 1
+                }
+            }
+            exit err
+        }
+    ' "$toc_path"; then
+        exit 1
+    fi
+
+    if ! pg_restore --data-only --schema=public --table=flyway_schema_history -f "$history_sql" "$archive_path"; then
+        echo "Lỗi: không trích xuất được dữ liệu public.flyway_schema_history từ tệp sao lưu." >&2
+        exit 1
+    fi
+
+    if ! awk '
+        function unquote(s) {
+            gsub(/^"|"$/, "", s)
+            return s
+        }
+        BEGIN {
+            expected["V1__create_users_table.sql"] = "users"
+            expected["V202611282300__create_work_groups.sql"] = "work_groups group_members"
+            expected["V202611282355__create_meetings_tables.sql"] = "meetings meeting_participants meeting_time_slots"
+            expected["V202611291909__create_tasks_table.sql"] = "tasks"
+            expected["V202612042135__create_meeting_votes_table.sql"] = "meeting_votes"
+            expected["V202612061150__create_invitations.sql"] = "invitations"
+            expected["V202612072239__create_resources.sql"] = "resources"
+            expected["V202612091500__create_messages.sql"] = "messages"
+            expected["V202612161720__create_thread_messages.sql"] = "thread_messages"
+            expected["V202612182230__create_notifications.sql"] = "notifications"
+            expected["V202612271557__create_web_push_subscriptions.sql"] = "web_push_subscriptions"
+        }
+        NR == FNR {
+            if ($1 ~ /^[0-9]+;$/ && $4 == "TABLE" && unquote($5) == "public") {
+                has_table[unquote($6)] = 1
+            } else if ($1 ~ /^[0-9]+;$/ && $4 == "TABLE" && $5 == "DATA" && unquote($6) == "public") {
+                has_data[unquote($7)] = 1
+            }
+            next
+        }
+        /^COPY public\.flyway_schema_history \(/ {
+            in_copy = 1
+            script_idx = 0
+            success_idx = 0
+            header = $0
+            sub(/^COPY public\.flyway_schema_history \(/, "", header)
+            sub(/\) FROM stdin;[[:space:]]*$/, "", header)
+            n = split(header, cols, /,[[:space:]]*/)
+            for (i = 1; i <= n; i++) {
+                col = unquote(cols[i])
+                if (col == "script") script_idx = i
+                if (col == "success") success_idx = i
+            }
+            next
+        }
+        in_copy && $0 == "\\." {
+            in_copy = 0
+            next
+        }
+        in_copy && script_idx > 0 && success_idx > 0 {
+            split($0, fields, "\t")
+            if (fields[success_idx] == "t" && fields[script_idx] != "") {
+                applied[fields[script_idx]] = 1
+            }
+        }
+        END {
+            err = 0
+            if (!("V1__create_users_table.sql" in applied)) {
+                print "Lỗi: tệp sao lưu không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công)." > "/dev/stderr"
+                exit 1
+            }
+            for (script in expected) {
+                if (script in applied) {
+                    m = split(expected[script], req, " ")
+                    for (j = 1; j <= m; j++) {
+                        tbl = req[j]
+                        if (!(tbl in has_table) || !(tbl in has_data)) {
+                            print "Lỗi: tệp sao lưu thiếu cấu trúc hoặc dữ liệu (TABLE/TABLE DATA) của bảng public." tbl " được yêu cầu bởi migration " script "." > "/dev/stderr"
+                            err = 1
+                        }
+                    }
+                }
+            }
+            exit err
+        }
+    ' "$toc_path" "$history_sql"; then
+        exit 1
+    fi
+}
+
+pg_restore --list "$tmp_dump" > "$tmp_toc"
+validate_teamsync_archive "$tmp_toc" "$tmp_dump" "$tmp_history"
 
 hash_value="$("${sha256_cmd[@]}" "$tmp_dump" | awk '{print $1}')"
 if [[ ! "$hash_value" =~ ^[0-9a-fA-F]{64}$ ]]; then

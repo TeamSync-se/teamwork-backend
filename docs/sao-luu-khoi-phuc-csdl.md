@@ -261,7 +261,9 @@ PATH=/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/bin:/bin
 
    **Cơ chế an toàn của script:**
    - Kiểm tra tệp tồn tại, khác rỗng, khớp `.sha256` (nếu có) và đọc được bằng `pg_restore --list` **trước khi** kết nối CSDL đích.
-   - Kiểm tra **manifest archive thuộc đúng TeamSync** trước khi ghi: phải có đủ `TABLE` và `TABLE DATA` của `public.flyway_schema_history` lẫn `public.users`, và dữ liệu `public.flyway_schema_history` phải chứa dòng migration nền tảng `V1__create_users_table.sql` thành công (`success = t`). Các archive sai schema, thiếu dữ liệu (`--schema-only`), hoặc của ứng dụng khác (dù `.sha256` khớp) đều bị từ chối trước khi kết nối DB. Các bản sao lưu TeamSync hợp lệ từ `V1` trở đi (kể cả chưa có migration mới) vẫn khôi phục bình thường.
+   - Kiểm tra **manifest và tính đầy đủ của archive TeamSync** trước khi ghi:
+     - Mọi bảng trong `public` (kể cả bảng của migration tương lai) đều phải có đủ cặp `TABLE` và `TABLE DATA` — chặn `--schema-only`, `--data-only` và `--exclude-table-data`.
+     - Dữ liệu `public.flyway_schema_history` phải chứa dòng migration nền tảng `V1__create_users_table.sql` thành công (`success = t`) và đủ cặp `TABLE`/`TABLE DATA` cho các bảng tương ứng với từng mốc Flyway đã áp dụng — chặn `--exclude-table` và archive của ứng dụng khác (dù `.sha256` khớp), đồng thời giữ tương thích ngược với các bản sao lưu hợp lệ ở mốc cũ như `V1`.
    - Bắt buộc cờ `--yes` mới thực hiện ghi đè.
    - Lọc bỏ mục TOC cấp schema (`SCHEMA - public`, `COMMENT/ACL - SCHEMA public`) để tránh lỗi `schema "public" already exists`.
    - Chạy toàn bộ trong **1 giao dịch tường minh** (`BEGIN; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO PUBLIC;` + dữ liệu `pg_restore` + `COMMIT;`) với `psql -v ON_ERROR_STOP=1`:

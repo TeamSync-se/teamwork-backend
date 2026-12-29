@@ -161,20 +161,54 @@ validate_teamsync_archive() {
     local archive_path="$2"
     local history_sql="$3"
 
-    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$toc_path"; then
-        echo "Lỗi: archive không chứa bảng public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
-        exit 1
-    fi
-    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+flyway_schema_history([[:space:]]|$)' "$toc_path"; then
-        echo "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
-        exit 1
-    fi
-    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$toc_path"; then
-        echo "Lỗi: archive không chứa bảng public.users. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
-        exit 1
-    fi
-    if ! grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+DATA[[:space:]]+public[[:space:]]+users([[:space:]]|$)' "$toc_path"; then
-        echo "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.users. Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+    # Tầng 1: mọi bảng trong schema public phải có đủ cả TABLE lẫn TABLE DATA
+    # (chặn --schema-only, --data-only, --exclude-table-data kể cả bảng của migration tương lai).
+    if ! awk '
+        function unquote(s) {
+            gsub(/^"|"$/, "", s)
+            return s
+        }
+        $1 ~ /^[0-9]+;$/ && $4 == "TABLE" && unquote($5) == "public" {
+            has_table[unquote($6)] = 1
+            next
+        }
+        $1 ~ /^[0-9]+;$/ && $4 == "TABLE" && $5 == "DATA" && unquote($6) == "public" {
+            has_data[unquote($7)] = 1
+            next
+        }
+        END {
+            err = 0
+            if (!("flyway_schema_history" in has_table)) {
+                print "Lỗi: archive không chứa bảng public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                err = 1
+            }
+            if (!("flyway_schema_history" in has_data)) {
+                print "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.flyway_schema_history. Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                err = 1
+            }
+            if (!("users" in has_table)) {
+                print "Lỗi: archive không chứa bảng public.users. Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                err = 1
+            }
+            if (!("users" in has_data)) {
+                print "Lỗi: archive không chứa dữ liệu (TABLE DATA) của public.users. Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                err = 1
+            }
+            for (tbl in has_table) {
+                if (!(tbl in has_data)) {
+                    print "Lỗi: archive thiếu dữ liệu (TABLE DATA) cho bảng public." tbl ". Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                    err = 1
+                }
+            }
+            for (tbl in has_data) {
+                if (!(tbl in has_table)) {
+                    print "Lỗi: archive thiếu định nghĩa TABLE cho TABLE DATA public." tbl ". Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                    err = 1
+                }
+            }
+            exit err
+        }
+    ' "$toc_path"; then
         exit 1
     fi
 
@@ -183,7 +217,34 @@ validate_teamsync_archive() {
         exit 1
     fi
 
-    if ! awk -F'\t' '
+    # Tầng 2: đối chiếu đủ bảng và dữ liệu theo từng mốc Flyway đã áp dụng (success = t)
+    # (chặn --exclude-table, đồng thời giữ tương thích ngược với các bản sao lưu hợp lệ ở mốc cũ như V1).
+    if ! awk '
+        function unquote(s) {
+            gsub(/^"|"$/, "", s)
+            return s
+        }
+        BEGIN {
+            expected["V1__create_users_table.sql"] = "users"
+            expected["V202611282300__create_work_groups.sql"] = "work_groups group_members"
+            expected["V202611282355__create_meetings_tables.sql"] = "meetings meeting_participants meeting_time_slots"
+            expected["V202611291909__create_tasks_table.sql"] = "tasks"
+            expected["V202612042135__create_meeting_votes_table.sql"] = "meeting_votes"
+            expected["V202612061150__create_invitations.sql"] = "invitations"
+            expected["V202612072239__create_resources.sql"] = "resources"
+            expected["V202612091500__create_messages.sql"] = "messages"
+            expected["V202612161720__create_thread_messages.sql"] = "thread_messages"
+            expected["V202612182230__create_notifications.sql"] = "notifications"
+            expected["V202612271557__create_web_push_subscriptions.sql"] = "web_push_subscriptions"
+        }
+        NR == FNR {
+            if ($1 ~ /^[0-9]+;$/ && $4 == "TABLE" && unquote($5) == "public") {
+                has_table[unquote($6)] = 1
+            } else if ($1 ~ /^[0-9]+;$/ && $4 == "TABLE" && $5 == "DATA" && unquote($6) == "public") {
+                has_data[unquote($7)] = 1
+            }
+            next
+        }
         /^COPY public\.flyway_schema_history \(/ {
             in_copy = 1
             script_idx = 0
@@ -193,9 +254,9 @@ validate_teamsync_archive() {
             sub(/\) FROM stdin;[[:space:]]*$/, "", header)
             n = split(header, cols, /,[[:space:]]*/)
             for (i = 1; i <= n; i++) {
-                gsub(/^"|"$/, "", cols[i])
-                if (cols[i] == "script") script_idx = i
-                if (cols[i] == "success") success_idx = i
+                col = unquote(cols[i])
+                if (col == "script") script_idx = i
+                if (col == "success") success_idx = i
             }
             next
         }
@@ -204,15 +265,32 @@ validate_teamsync_archive() {
             next
         }
         in_copy && script_idx > 0 && success_idx > 0 {
-            if ($script_idx == "V1__create_users_table.sql" && $success_idx == "t") {
-                found = 1
+            split($0, fields, "\t")
+            if (fields[success_idx] == "t" && fields[script_idx] != "") {
+                applied[fields[script_idx]] = 1
             }
         }
         END {
-            exit (found ? 0 : 1)
+            err = 0
+            if (!("V1__create_users_table.sql" in applied)) {
+                print "Lỗi: archive không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công trong public.flyway_schema_history). Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                exit 1
+            }
+            for (script in expected) {
+                if (script in applied) {
+                    m = split(expected[script], req, " ")
+                    for (j = 1; j <= m; j++) {
+                        tbl = req[j]
+                        if (!(tbl in has_table) || !(tbl in has_data)) {
+                            print "Lỗi: archive thiếu cấu trúc hoặc dữ liệu (TABLE/TABLE DATA) của bảng public." tbl " được yêu cầu bởi migration " script ". Hủy khôi phục, CSDL đích không bị thay đổi." > "/dev/stderr"
+                            err = 1
+                        }
+                    }
+                }
+            }
+            exit err
         }
-    ' "$history_sql"; then
-        echo "Lỗi: archive không chứa lịch sử Flyway hợp lệ của TeamSync (thiếu dòng V1__create_users_table.sql thành công trong public.flyway_schema_history). Hủy khôi phục, CSDL đích không bị thay đổi." >&2
+    ' "$toc_path" "$history_sql"; then
         exit 1
     fi
 }
