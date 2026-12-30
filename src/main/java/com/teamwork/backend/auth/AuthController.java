@@ -1,8 +1,10 @@
 package com.teamwork.backend.auth;
 
+import com.teamwork.backend.auth.dto.ForgotPasswordRequest;
 import com.teamwork.backend.auth.dto.LoginRequest;
 import com.teamwork.backend.auth.dto.LoginResponse;
 import com.teamwork.backend.auth.dto.RegisterRequest;
+import com.teamwork.backend.auth.dto.ResetPasswordRequest;
 import com.teamwork.backend.user.dto.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -17,7 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API đăng ký và đăng nhập, theo {@code docs/api/auth.md}. Không cần đăng nhập (xem {@code SecurityConfig}).
+ * API đăng ký, đăng nhập và đặt lại mật khẩu, theo {@code docs/api/auth.md}. Không cần đăng nhập (xem {@code SecurityConfig}).
  */
 @Tag(name = "Tài khoản")
 @RestController
@@ -26,8 +28,11 @@ public class AuthController {
 
 	private final AuthService authService;
 
-	public AuthController(AuthService authService) {
+	private final PasswordService passwordService;
+
+	public AuthController(AuthService authService, PasswordService passwordService) {
 		this.authService = authService;
+		this.passwordService = passwordService;
 	}
 
 	@PostMapping("/register")
@@ -52,6 +57,30 @@ public class AuthController {
 	@SecurityRequirements
 	public LoginResponse login(@Valid @RequestBody LoginRequest request) {
 		return this.authService.login(request);
+	}
+
+	@PostMapping("/forgot-password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Yêu cầu gửi email đặt lại mật khẩu",
+			description = "Luôn trả 204 khi email đúng định dạng, kể cả khi email không có tài khoản. "
+					+ "Mỗi tài khoản nhận tối đa 1 email mỗi 60 giây.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu email trống hoặc sai định dạng.")
+	@SecurityRequirements
+	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+		this.passwordService.requestReset(request);
+	}
+
+	@PostMapping("/reset-password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Đặt lại mật khẩu bằng token trong email",
+			description = "Token hết hạn sau 30 phút và chỉ dùng được một lần. Không trả token đăng nhập.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu mật khẩu mới sai quy tắc, không khớp xác nhận "
+					+ "hoặc trùng mật khẩu hiện tại; INVALID_RESET_TOKEN nếu token không dùng được.")
+	@SecurityRequirements
+	public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+		this.passwordService.resetPassword(request);
 	}
 
 }

@@ -301,7 +301,10 @@ class OpenApiEnabledTests {
 		assertThat(operation("/api/health", "get").path("security").isEmpty()).isTrue();
 		assertThat(operation("/api/auth/register", "post").path("security").isEmpty()).isTrue();
 		assertThat(operation("/api/auth/login", "post").path("security").isEmpty()).isTrue();
+		assertThat(operation("/api/auth/forgot-password", "post").path("security").isEmpty()).isTrue();
+		assertThat(operation("/api/auth/reset-password", "post").path("security").isEmpty()).isTrue();
 		assertThat(operation("/api/users/me", "get").has("security")).isFalse();
+		assertThat(operation("/api/users/me/password", "put").has("security")).isFalse();
 		JsonNode register = schema("RegisterRequest");
 		assertThat(register.path("required").valueStream().map(JsonNode::asString))
 			.containsExactlyInAnyOrder("fullName", "email", "password", "confirmPassword");

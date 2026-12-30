@@ -1,6 +1,8 @@
 package com.teamwork.backend.user;
 
 import com.teamwork.backend.auth.CurrentUserId;
+import com.teamwork.backend.auth.PasswordService;
+import com.teamwork.backend.auth.dto.ChangePasswordRequest;
 import com.teamwork.backend.user.dto.UpdateUserRequest;
 import com.teamwork.backend.user.dto.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,20 +12,23 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * API về người dùng, theo mục 3 của {@code docs/api/auth.md}. Cần đăng nhập.
+ * API về người dùng, theo mục 3 và mục 6.1 của {@code docs/api/auth.md}. Cần đăng nhập.
  */
 @Tag(name = "Hồ sơ cá nhân")
 @RestController
@@ -32,10 +37,12 @@ public class UserController {
 
 	private final UserService userService;
 	private final AvatarService avatarService;
+	private final PasswordService passwordService;
 
-	public UserController(UserService userService, AvatarService avatarService) {
+	public UserController(UserService userService, AvatarService avatarService, PasswordService passwordService) {
 		this.userService = userService;
 		this.avatarService = avatarService;
+		this.passwordService = passwordService;
 	}
 
 	@GetMapping("/me")
@@ -54,6 +61,18 @@ public class UserController {
 	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
 	public UserResponse updateMe(@CurrentUserId Long userId, @Valid @RequestBody UpdateUserRequest request) {
 		return this.userService.updateCurrentUser(userId, request);
+	}
+
+	@PutMapping("/me/password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Operation(summary = "Đổi mật khẩu của tôi",
+			description = "Token đăng nhập đã phát hành vẫn còn hiệu lực tới khi hết hạn.")
+	@ApiResponse(responseCode = "400",
+			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu sai mật khẩu hiện tại, mật khẩu mới sai quy tắc, "
+					+ "không khớp xác nhận hoặc trùng mật khẩu hiện tại.")
+	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
+	public void changePassword(@CurrentUserId Long userId, @Valid @RequestBody ChangePasswordRequest request) {
+		this.passwordService.changePassword(userId, request);
 	}
 
 	@PostMapping(path = "/me/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
