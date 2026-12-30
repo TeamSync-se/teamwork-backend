@@ -2,6 +2,7 @@ package com.teamwork.backend.user;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -75,12 +76,13 @@ class UserControllerTests {
 		this.mockMvc.perform(get(ME_PATH).header(AUTHORIZATION, bearerTokenOf(this.userB)))
 			.andExpect(status().isOk())
 			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
-			// Đúng 4 trường của hợp đồng; không có mật khẩu hay mã băm
-			.andExpect(jsonPath("$.*", hasSize(4)))
+			// Đúng 5 trường của hợp đồng; không có mật khẩu hay mã băm
+			.andExpect(jsonPath("$.*", hasSize(5)))
 			.andExpect(jsonPath("$.id").value(this.userB.getId()))
 			.andExpect(jsonPath("$.fullName").value("Trần Thị B"))
 			.andExpect(jsonPath("$.email").value("b@example.com"))
-			.andExpect(jsonPath("$.createdAt").value(this.userB.getCreatedAt().toString()));
+			.andExpect(jsonPath("$.createdAt").value(this.userB.getCreatedAt().toString()))
+			.andExpect(jsonPath("$.avatarUrl").value(nullValue()));
 	}
 
 	@Test
@@ -134,11 +136,12 @@ class UserControllerTests {
 			.andExpect(status().isOk())
 			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
 			// Cùng dạng response với GET /api/users/me
-			.andExpect(jsonPath("$.*", hasSize(4)))
+			.andExpect(jsonPath("$.*", hasSize(5)))
 			.andExpect(jsonPath("$.id").value(this.userA.getId()))
 			.andExpect(jsonPath("$.fullName").value("Nguyễn Văn An"))
 			.andExpect(jsonPath("$.email").value("a@example.com"))
-			.andExpect(jsonPath("$.createdAt").value(this.userA.getCreatedAt().toString()));
+			.andExpect(jsonPath("$.createdAt").value(this.userA.getCreatedAt().toString()))
+			.andExpect(jsonPath("$.avatarUrl").value(nullValue()));
 
 		this.mockMvc.perform(get(ME_PATH).header(AUTHORIZATION, token))
 			.andExpect(status().isOk())

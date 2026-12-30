@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
 import static org.springframework.http.HttpHeaders.ALLOW;
@@ -100,12 +101,13 @@ class AuthControllerTests {
 		this.mockMvc.perform(register(json("  " + FULL_NAME + "  ", "  A@Example.COM ", PASSWORD, PASSWORD)))
 			.andExpect(status().isCreated())
 			.andExpect(content().contentType(MediaType.APPLICATION_JSON))
-			// Đúng 4 trường của hợp đồng, không có trường nào khác
-			.andExpect(jsonPath("$.*", hasSize(4)))
+			// Đúng 5 trường của hợp đồng, không có trường nào khác
+			.andExpect(jsonPath("$.*", hasSize(5)))
 			.andExpect(jsonPath("$.id").isNumber())
 			.andExpect(jsonPath("$.fullName").value(FULL_NAME))
 			.andExpect(jsonPath("$.email").value(EMAIL))
-			.andExpect(jsonPath("$.createdAt", matchesPattern(ISO_UTC_SECONDS)));
+			.andExpect(jsonPath("$.createdAt", matchesPattern(ISO_UTC_SECONDS)))
+			.andExpect(jsonPath("$.avatarUrl").value(nullValue()));
 		assertThat(this.userRepository.count()).isEqualTo(1);
 	}
 

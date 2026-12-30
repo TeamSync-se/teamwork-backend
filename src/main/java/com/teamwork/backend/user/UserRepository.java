@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface UserRepository extends JpaRepository<User, Long> {
 
@@ -15,9 +16,12 @@ public interface UserRepository extends JpaRepository<User, Long> {
 	/** {@code email} phải đã được chuẩn hóa về chữ thường, như {@link #existsByEmail(String)}. */
 	Optional<User> findByEmail(String email);
 
-	/** Khóa dòng của người dùng tới hết giao dịch, để hai lần đổi mật khẩu cùng lúc phải chạy lần lượt. */
+	/**
+	 * Đọc người dùng và khóa dòng tới khi giao dịch kết thúc ({@code SELECT ... FOR UPDATE}), dùng khi sửa
+	 * {@link User} để tránh ghi đè thay đổi đồng thời (#69, #36). Cần gọi trong giao dịch.
+	 */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
-	@Query("SELECT u FROM User u WHERE u.id = :id")
-	Optional<User> findByIdForUpdate(Long id);
+	@Query("select u from User u where u.id = :id")
+	Optional<User> findByIdForUpdate(@Param("id") Long id);
 
 }

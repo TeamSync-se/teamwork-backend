@@ -1,4 +1,4 @@
-package com.teamwork.backend.resource;
+package com.teamwork.backend.common.storage;
 
 import java.net.URI;
 import java.time.Duration;
