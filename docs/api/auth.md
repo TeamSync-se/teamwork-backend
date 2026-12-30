@@ -59,6 +59,7 @@ Frontend nên kiểm tra trước các quy tắc này để báo lỗi ngay trê
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
 | 400 | `VALIDATION_ERROR` | Một hoặc nhiều trường sai quy tắc (UC01 kịch bản 4a) | Lỗi trong `errors` dưới đúng ô nhập |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 409 | `EMAIL_ALREADY_EXISTS` | Email đã được dùng (UC01 kịch bản 4b) | `detail` dưới ô email |
 
 Ví dụ lỗi `400`:
@@ -129,6 +130,7 @@ Ví dụ lỗi `409`:
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
 | 400 | `VALIDATION_ERROR` | Thiếu email hoặc mật khẩu, email sai định dạng | Lỗi trong `errors` dưới đúng ô nhập |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 401 | `INVALID_CREDENTIALS` | Sai email **hoặc** sai mật khẩu (UC02 kịch bản 4a) | `detail`: "Email hoặc mật khẩu không chính xác" |
 
 Sai email và sai mật khẩu trả **cùng một** thông điệp, để người ngoài không dò được email nào đã có tài khoản.
@@ -203,7 +205,7 @@ Token đang dùng vẫn hợp lệ, không cần đăng nhập lại. Frontend d
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
 | 400 | `VALIDATION_ERROR` | Họ tên trống, chỉ có khoảng trắng hoặc quá 100 ký tự | Lỗi trong `errors` dưới ô họ tên |
-| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn (UC02 kịch bản 4b) | Chuyển về trang Đăng nhập |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
 
@@ -333,7 +335,7 @@ Không có body. Người dùng vẫn đăng nhập, frontend giữ nguyên toke
 | 400 | `VALIDATION_ERROR` trên `currentPassword` | Để trống, hoặc không đúng mật khẩu hiện tại | Lỗi dưới ô mật khẩu hiện tại |
 | 400 | `VALIDATION_ERROR` trên `newPassword` | Sai quy tắc, hoặc trùng mật khẩu hiện tại | Lỗi dưới ô mật khẩu mới |
 | 400 | `VALIDATION_ERROR` trên `confirmPassword` | Để trống, hoặc khác `newPassword` | Lỗi dưới ô xác nhận |
-| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn | Chuyển về trang Đăng nhập |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
 
@@ -386,7 +388,7 @@ Không có body. **Luôn trả `204` khi email đúng định dạng**, kể c�
 | HTTP | `code` | Khi nào | Frontend hiển thị |
 |---|---|---|---|
 | 400 | `VALIDATION_ERROR` | Email trống hoặc sai định dạng | Lỗi trong `errors` dưới ô email |
-| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
 
 ### 6.3. Đặt lại mật khẩu: `POST /api/auth/reset-password`
@@ -413,7 +415,7 @@ Không có body và **không** trả token đăng nhập. Frontend chuyển về
 |---|---|---|---|
 | 400 | `VALIDATION_ERROR` | `newPassword` hoặc `confirmPassword` sai quy tắc, hoặc `newPassword` trùng mật khẩu hiện tại | Lỗi trong `errors` dưới đúng ô nhập; người dùng sửa rồi gửi lại với cùng token |
 | 400 | `INVALID_RESET_TOKEN` | Token thiếu, sai, hết hạn, đã dùng, hoặc tài khoản không còn | `detail`, kèm liên kết tới trang Quên mật khẩu |
-| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ | `detail` |
+| 400 | `BAD_REQUEST` | Body không phải JSON hợp lệ, hoặc trường sai kiểu dữ liệu (ví dụ gửi số vào trường chuỗi) | `detail` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Thiếu header `Content-Type: application/json` | `detail` |
 
 - Mọi trường hợp token không dùng được đều trả cùng một thông điệp, không cho biết lý do cụ thể.

@@ -104,7 +104,7 @@ Lỗi `500` chỉ có thông điệp chung, không chứa chi tiết nội bộ 
 | `code` | HTTP | Khi nào |
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Một hoặc nhiều trường không hợp lệ; chi tiết trong `errors` |
-| `BAD_REQUEST` | 400 | Body không phải JSON hợp lệ, hoặc thiếu tham số bắt buộc trên đường dẫn |
+| `BAD_REQUEST` | 400 | Body không phải JSON hợp lệ, trường sai kiểu dữ liệu theo hợp đồng của phân hệ (ví dụ gửi số vào trường chuỗi), hoặc thiếu tham số bắt buộc trên đường dẫn |
 | `UNAUTHORIZED` | 401 | Thiếu token, token sai hoặc hết hạn |
 | `FORBIDDEN` | 403 | Vai trò không đủ quyền |
 | `NOT_FOUND` | 404 | Không tìm thấy, hoặc không thuộc nhóm |
