@@ -106,7 +106,7 @@ Server test chạy backend từ nhánh `main` để cả nhóm gọi thử các 
 
 - **Địa chỉ:** https://teamsync-backend-test.onrender.com. Kiểm tra: mở `/api/health`, thấy `{"status":"UP"}`. WebSocket/STOMP: `wss://teamsync-backend-test.onrender.com/ws`.
 - **Frontend chạy trên máy gọi server test:** trong `.env.local` của repo frontend đặt `NEXT_PUBLIC_API_URL=https://teamsync-backend-test.onrender.com`, rồi tắt và chạy lại `pnpm dev`, vì Next.js chỉ đọc biến `NEXT_PUBLIC_*` lúc khởi động. Mở frontend ở đúng `http://localhost:3000`, vì server chỉ cho phép origin này và origin của bản frontend trên Vercel; mở bằng `http://127.0.0.1:3000` sẽ bị chặn CORS. Tài khoản và token của backend trên máy không dùng được ở server test: đăng ký tài khoản mới trên server test rồi đăng nhập lại.
-- **Hạ tầng:** backend trên Render (gói Free, Web Service build từ `Dockerfile`, region Singapore); CSDL PostgreSQL 17 trên Neon (gói Free, region Singapore); tệp lưu ở bucket R2 riêng `teamsync-test`, không dùng chung bucket với máy dev.
+- **Hạ tầng:** backend trên Render (gói Free, Web Service build từ `Dockerfile`, region Singapore); CSDL PostgreSQL 18 trên Neon (gói Free, region Singapore); tệp lưu ở bucket R2 riêng `teamsync-test`, không dùng chung bucket với máy dev.
 - **Người quản lý tài khoản Render, Neon và Cloudflare R2:** Đặng Sang (GitHub `sangcotdo2407`). Cần đổi biến môi trường, xem log hay xóa làm lại CSDL thì báo người này.
 
 ### Quy ước dùng
@@ -137,6 +137,10 @@ Trên dashboard Render, mở service `teamsync-backend-test`:
 - **Logs:** log khởi động và log lỗi của backend. **Events:** lịch sử deploy và các lần khởi động lại. **Metrics:** RAM và CPU.
 - Deploy lại bản mới nhất của `main`, ví dụ sau khi đổi biến môi trường: **Manual Deploy** → **Deploy latest commit**.
 - Chỉ khởi động lại, không build lại: **Manual Deploy** → **Restart service**.
+
+## Sao lưu và khôi phục cơ sở dữ liệu
+
+Kế hoạch sao lưu định kỳ, phương án cho Neon (chính) và Docker Compose trên Linux (phụ), yêu cầu công cụ, mục tiêu RPO/RTO và hướng dẫn chạy [`scripts/backup-db.sh`](scripts/backup-db.sh) / [`scripts/restore-db.sh`](scripts/restore-db.sh) được mô tả tại [docs/sao-luu-khoi-phuc-csdl.md](docs/sao-luu-khoi-phuc-csdl.md).
 
 ## Quy trình làm việc với issue
 - Danh sách yêu cầu nằm ở [docs/requirements/features.md](docs/requirements/features.md); mỗi dòng là một issue.
