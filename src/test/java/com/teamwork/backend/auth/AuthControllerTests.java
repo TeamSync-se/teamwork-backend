@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -213,6 +214,49 @@ class AuthControllerTests {
 						"confirmPassword", "Mật khẩu xác nhận không khớp"),
 				arguments("thiếu xác nhận mật khẩu", json(FULL_NAME, EMAIL, PASSWORD, null), "confirmPassword",
 						"Vui lòng nhập lại mật khẩu"));
+	}
+
+	/** Mật khẩu ở các trường còn lại là {@code "98765432"}, nên nếu số bị tự đổi thành chuỗi thì request sẽ hợp lệ. */
+	@ParameterizedTest(name = "{0} = {1}")
+	@CsvSource(delimiter = '|', textBlock = """
+			fullName        | 98765432
+			fullName        | true
+			fullName        | {"a": 98765432}
+			fullName        | [98765432]
+			email           | 98765432
+			email           | true
+			password        | 98765432
+			password        | true
+			confirmPassword | 98765432
+			confirmPassword | true
+			""")
+	void nonStringFieldReturns400BadRequestAndSavesNothing(String field, String value) throws Exception {
+		String validBody = json(FULL_NAME, EMAIL, "98765432", "98765432");
+		String body = validBody.replaceFirst("\"" + field + "\": \"[^\"]*\"", "\"" + field + "\": " + value);
+		assertThat(body).isNotEqualTo(validBody);
+
+		String response = this.mockMvc.perform(register(body))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+			.andExpect(jsonPath("$.detail").value("Yêu cầu không hợp lệ"))
+			.andExpect(jsonPath("$.instance").value(REGISTER_PATH))
+			.andExpect(jsonPath("$.errors").doesNotExist())
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		assertThat(response).doesNotContain("98765432", "java.lang", "RegisterRequest");
+		assertThat(this.userRepository.count()).isZero();
+	}
+
+	@Test
+	void passwordOfOnlyDigitsAsStringCanRegisterAndLogIn() throws Exception {
+		this.mockMvc.perform(register(json(FULL_NAME, EMAIL, "12345678", "12345678"))).andExpect(status().isCreated());
+
+		this.mockMvc
+			.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"email\": \"" + EMAIL + "\", \"password\": \"12345678\"}"))
+			.andExpect(status().isOk());
 	}
 
 	@ParameterizedTest(name = "{0}")

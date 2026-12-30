@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -187,6 +188,16 @@ class UserControllerTests {
 				Arguments.of("{\"fullName\": null}", "Họ tên không được để trống"),
 				Arguments.of("{}", "Họ tên không được để trống"),
 				Arguments.of("{\"fullName\": \"" + "a".repeat(101) + "\"}", "Họ tên tối đa 100 ký tự"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "123", "true", "{\"a\": \"b\"}", "[\"Tên mới\"]" })
+	void updateNonStringFullNameReturns400BadRequestAndKeepsOldName(String value) throws Exception {
+		this.mockMvc.perform(patchMe(bearerTokenOf(this.userA), "{\"fullName\": " + value + "}"))
+			.andExpectAll(problem(400, "BAD_REQUEST", CommonErrorCode.BAD_REQUEST.defaultMessage()))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+
+		assertThat(reload(this.userA).getFullName()).isEqualTo("Nguyễn Văn A");
 	}
 
 	/**

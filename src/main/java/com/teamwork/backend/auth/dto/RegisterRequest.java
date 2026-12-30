@@ -1,10 +1,12 @@
 package com.teamwork.backend.auth.dto;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * Dữ liệu đăng ký tài khoản, theo mục 1 của {@code docs/api/auth.md}.
@@ -18,12 +20,14 @@ public record RegisterRequest(
 		@Schema(description = "Bỏ khoảng trắng hai đầu trước khi kiểm tra.")
 		@NotBlank(message = "Họ tên không được để trống")
 		@Size(max = 100, message = "Họ tên tối đa 100 ký tự")
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String fullName,
 
 		@Schema(description = "Bỏ khoảng trắng hai đầu và không phân biệt hoa thường.", example = "nguoi-dung@example.com")
 		@NotBlank(message = "Email không được để trống")
 		@Email(message = "Email không đúng định dạng")
 		@Size(max = 255, message = "Email tối đa 255 ký tự")
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String email,
 
 		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY,
@@ -31,10 +35,12 @@ public record RegisterRequest(
 						+ "Ký tự ngoài BMP, ví dụ một số emoji, tính là hai đơn vị. Giữ nguyên khoảng trắng.")
 		@NotNull(message = "Mật khẩu không được để trống")
 		@PasswordLength
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String password,
 
 		@Schema(accessMode = Schema.AccessMode.WRITE_ONLY, description = "Phải khớp hoàn toàn với password.")
 		@NotNull(message = "Vui lòng nhập lại mật khẩu")
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String confirmPassword) implements PasswordConfirmation {
 
 	public RegisterRequest {

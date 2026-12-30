@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -177,6 +178,21 @@ class LoginTests {
 				arguments(json("khong-phai-email", PASSWORD), "email", "Email không đúng định dạng"),
 				arguments(json(EMAIL, null), "password", "Mật khẩu không được để trống"),
 				arguments(json(EMAIL, ""), "password", "Mật khẩu không được để trống"));
+	}
+
+	/** Mật khẩu của tài khoản là {@code "98765432"}, nên nếu số bị tự đổi thành chuỗi thì sẽ đăng nhập được. */
+	@ParameterizedTest
+	@ValueSource(strings = { "{\"email\":\"b@example.com\",\"password\":98765432}",
+			"{\"email\":\"b@example.com\",\"password\":true}", "{\"email\":98765432,\"password\":\"98765432\"}",
+			"{\"email\":true,\"password\":\"98765432\"}" })
+	void nonStringFieldReturns400BadRequest(String body) throws Exception {
+		this.userRepository.save(new User("Trần Thị B", "b@example.com", this.passwordEncoder.encode("98765432")));
+
+		this.mockMvc.perform(login(body))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+			.andExpect(jsonPath("$.errors").doesNotExist());
 	}
 
 	/** Đăng ký cho phép mật khẩu gồm toàn khoảng trắng, nên đăng nhập không được coi đó là để trống. */
