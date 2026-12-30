@@ -1216,6 +1216,47 @@ class TaskControllerTests {
 	}
 
 	@Test
+	void listTasksRejectsNulInQuery() throws Exception {
+		String path = tasksPath(this.groupA.getId());
+		for (String bad : new String[] { "\0abc", "a\0bc", "abc\0", "\0", " \0 " }) {
+			expectInvalidQuery(path, this.member, bad);
+		}
+
+		// Lỗi tham số được báo trước khi kiểm tra nhóm và thành viên, nhưng sau khi xác thực
+		expectInvalidQuery(path, this.outsider, "a\0b");
+		expectInvalidQuery(tasksPath(Long.MAX_VALUE), this.member, "a\0b");
+		this.mockMvc.perform(get(path).param("q", "a\0b"))
+			.andExpectAll(problem(401, "UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.defaultMessage(), path));
+	}
+
+	@Test
+	void listTasksKeepsValidQueryBehaviour() throws Exception {
+		Instant created = Instant.parse("2026-11-20T08:00:00Z");
+		Task withBackslash = saveTask(this.groupA, "Sửa đường dẫn docs\\api", null, LocalDate.of(2026, 11, 25),
+				TaskStatus.TODO, this.member, this.leader, created);
+		saveTask(this.groupA, "Sửa đường dẫn docs/api", null, LocalDate.of(2026, 11, 26), TaskStatus.TODO, this.member,
+				this.leader, created);
+		String path = tasksPath(this.groupA.getId());
+
+		// Ký tự \ trong q được so như ký tự thường
+		this.mockMvc.perform(getAs(path, this.member).param("q", "docs\\api"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(1))
+			.andExpect(jsonPath("$.items[0].id").value(withBackslash.getId()));
+
+		this.mockMvc.perform(getAs(path, this.outsider).param("q", "docs"))
+			.andExpectAll(problem(404, "NOT_FOUND", "Không tìm thấy nhóm", path));
+	}
+
+	private void expectInvalidQuery(String path, User actor, String query) throws Exception {
+		this.mockMvc.perform(getAs(path, actor).param("q", query))
+			.andExpectAll(problem(400, "VALIDATION_ERROR", CommonErrorCode.VALIDATION_ERROR.defaultMessage(), path))
+			.andExpect(jsonPath("$.errors", hasSize(1)))
+			.andExpect(jsonPath("$.errors[0].field").value("q"))
+			.andExpect(jsonPath("$.errors[0].message").value("Từ khóa tìm kiếm chứa ký tự không hợp lệ"));
+	}
+
+	@Test
 	void getTaskDetailReturnsTenFieldsForLeaderAndMemberIncludingNullDescriptionAndFormerAssignee() throws Exception {
 		Instant createdAt = Instant.parse("2026-11-26T08:00:00Z");
 		Task withDescription = saveTask(this.groupA, "Thiết kế giao diện", "Bản vẽ theo chuẩn Slate.",
