@@ -1,4 +1,4 @@
-package com.teamwork.backend.task.dto;
+package com.teamwork.backend.common.json;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -14,11 +14,12 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.exc.InvalidFormatException;
 
 /**
- * Các bộ đọc JSON chặt kiểu cho phân hệ nhiệm vụ, chặn Jackson tự ép kiểu ngầm (ví dụ số/boolean sang
+ * Các bộ đọc JSON chặt kiểu dùng chung cho mọi phân hệ, chặn Jackson tự ép kiểu ngầm (ví dụ số/boolean sang
  * {@code String}, chuỗi sang {@code Long} hoặc ngày sai định dạng {@code yyyy-MM-dd}) để chuyển thành lỗi
- * {@code 400 BAD_REQUEST} theo {@code docs/api/tasks.md}.
+ * {@code 400 BAD_REQUEST}. Khi gắn bằng {@code @JsonDeserialize}, trường {@code null} vẫn đọc thành
+ * {@code null} để {@code @Valid} kiểm tra.
  */
-final class StrictJsonDeserializers {
+public final class StrictJsonDeserializers {
 
 	private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -28,14 +29,14 @@ final class StrictJsonDeserializers {
 	private StrictJsonDeserializers() {
 	}
 
-	static String readStrictString(JsonParser parser, DeserializationContext context) throws JacksonException {
+	public static String readStrictString(JsonParser parser, DeserializationContext context) throws JacksonException {
 		if (parser.currentToken() != JsonToken.VALUE_STRING) {
 			return context.reportInputMismatch(String.class, "Giá trị phải là chuỗi");
 		}
 		return parser.getString();
 	}
 
-	static LocalDate readStrictLocalDate(JsonParser parser, DeserializationContext context) throws JacksonException {
+	public static LocalDate readStrictLocalDate(JsonParser parser, DeserializationContext context) throws JacksonException {
 		if (parser.currentToken() != JsonToken.VALUE_STRING) {
 			return context.reportInputMismatch(LocalDate.class, "Ngày phải có định dạng yyyy-MM-dd");
 		}
@@ -51,7 +52,7 @@ final class StrictJsonDeserializers {
 		}
 	}
 
-	static final class StrictStringDeserializer extends ValueDeserializer<String> {
+	public static final class StrictStringDeserializer extends ValueDeserializer<String> {
 
 		@Override
 		public String deserialize(JsonParser parser, DeserializationContext context) throws JacksonException {
@@ -60,7 +61,7 @@ final class StrictJsonDeserializers {
 
 	}
 
-	static final class StrictLongDeserializer extends ValueDeserializer<Long> {
+	public static final class StrictLongDeserializer extends ValueDeserializer<Long> {
 
 		@Override
 		public Long deserialize(JsonParser parser, DeserializationContext context) throws JacksonException {
@@ -72,7 +73,7 @@ final class StrictJsonDeserializers {
 
 	}
 
-	static final class IsoLocalDateDeserializer extends ValueDeserializer<LocalDate> {
+	public static final class IsoLocalDateDeserializer extends ValueDeserializer<LocalDate> {
 
 		@Override
 		public LocalDate deserialize(JsonParser parser, DeserializationContext context) throws JacksonException {

@@ -2,6 +2,7 @@ package com.teamwork.backend.task.dto;
 
 import java.time.LocalDate;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;

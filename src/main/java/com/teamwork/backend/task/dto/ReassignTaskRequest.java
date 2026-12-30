@@ -1,5 +1,6 @@
 package com.teamwork.backend.task.dto;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
