@@ -1,8 +1,8 @@
 # Kế hoạch sao lưu và khôi phục cơ sở dữ liệu (NFR-10)
 
-Tài liệu này mô tả phạm vi dữ liệu, mục tiêu khôi phục, quy trình sao lưu định kỳ và quy trình khôi phục khi sự cố cho cơ sở dữ liệu PostgreSQL 17 của `teamwork-backend` (issue #43, đáp ứng NFR-10 trong PA02 mục 3.2.2).
+Tài liệu này mô tả phạm vi dữ liệu, mục tiêu khôi phục, quy trình sao lưu định kỳ và quy trình khôi phục khi sự cố cho cơ sở dữ liệu PostgreSQL của `teamwork-backend` (issue #43, đáp ứng NFR-10 trong PA02 mục 3.2.2).
 
-- **Phương án chính (môi trường thật hiện tại — #64):** PostgreSQL 17 trên **Neon**, kết hợp backend trên Render.
+- **Phương án chính (môi trường thật hiện tại — #64):** PostgreSQL 18 trên **Neon**, kết hợp backend trên Render.
 - **Phương án phụ (tự quản — PA01 mục 4.5, PA02 mục 2.4):** PostgreSQL 17 và backend chạy bằng **Docker Compose** trên máy chủ Linux tự quản.
 
 Hai script dùng chung cho cả hai phương án:
@@ -66,16 +66,19 @@ Tệp thật do người dùng tải lên (tài liệu, hình ảnh, tệp đín
 
 ### 3.1. Công cụ bắt buộc
 
-- PostgreSQL client tools **phiên bản ≥ 17**: `pg_dump`, `pg_restore` (cho sao lưu) và `pg_restore`, `psql` (cho khôi phục).
-- Công cụ tính SHA-256: `sha256sum` (Linux, Git Bash, image `postgres:17`) hoặc `shasum` (macOS).
+- PostgreSQL client tools: `pg_dump`, `pg_restore` (cho sao lưu) và `pg_restore`, `psql` (cho khôi phục). Phiên bản phải **bằng hoặc mới hơn máy chủ PostgreSQL**:
+  - **Neon (PostgreSQL 18):** client **≥ 18**.
+  - **Docker Compose (PostgreSQL 17):** client **≥ 17** (mức tối thiểu script kiểm tra).
+  - Dùng `pg_dump` cũ hơn máy chủ thì sao lưu dừng với lỗi `aborting because of server version mismatch`; khi đó đổi sang client đúng phiên bản. Xem phiên bản máy chủ bằng `SHOW server_version;`.
+- Công cụ tính SHA-256: `sha256sum` (Linux, Git Bash, image `postgres`) hoặc `shasum` (macOS).
 - Bash (`#!/usr/bin/env bash`).
 
 ### 3.2. Cách chạy trên Windows
 
 Trên Windows, dùng một trong hai cách sau:
 
-1. **Git Bash** (đã cài PostgreSQL 17 client tools và thêm thư mục `bin` vào `PATH`). Script đã cấu hình `*.sh text eol=lf` trong `.gitattributes` để luôn chạy đúng định dạng dòng LF.
-2. **Container `postgres:17`** (không cần cài PostgreSQL client trên máy, chỉ cần Docker Desktop đang chạy).
+1. **Git Bash** (đã cài PostgreSQL client tools đúng phiên bản ở mục 3.1 — bản 18 nếu kết nối Neon — và thêm thư mục `bin` vào `PATH`). Script đã cấu hình `*.sh text eol=lf` trong `.gitattributes` để luôn chạy đúng định dạng dòng LF.
+2. **Container `postgres`** (`postgres:18` cho Neon, `postgres:17` cho Docker Compose; không cần cài PostgreSQL client trên máy, chỉ cần Docker Desktop đang chạy).
 
    **Khối A — Kết nối Neon (phương án chính, `PGSSLMODE=require`, dùng host direct không có `-pooler`):**
 
@@ -96,7 +99,7 @@ Trên Windows, dùng một trong hai cách sau:
      -e BACKUP_RETENTION_DAYS=7 `
      -v "${PWD}/scripts:/scripts:ro" `
      -v "D:\teamwork-backups:/backups" `
-     postgres:17 bash /scripts/backup-db.sh
+     postgres:18 bash /scripts/backup-db.sh
 
    # Khôi phục thử vào branch Neon MỚI (trỏ đúng host/user của branch đích; thay tên tệp .dump tương ứng)
    docker run --rm `
@@ -108,7 +111,7 @@ Trên Windows, dùng một trong hai cách sau:
      -e PGPASSWORD `
      -v "${PWD}/scripts:/scripts:ro" `
      -v "D:\teamwork-backups:/backups:ro" `
-     postgres:17 bash /scripts/restore-db.sh --yes /backups/<ten-tep>.dump
+     postgres:18 bash /scripts/restore-db.sh --yes /backups/<ten-tep>.dump
 
    Remove-Item Env:PGPASSWORD
    ```
@@ -179,6 +182,7 @@ Khi xảy ra thao tác nhầm hoặc hỏng dữ liệu trong thời gian gần:
   - Định kỳ **1 lần mỗi tuần** (đáp ứng RPO ≤ 7 ngày).
   - **Trước mỗi lần merge PR có file migration Flyway mới** (lưu vào thư mục con riêng, ví dụ `pre-migration/`, giữ cho tới khi bản deploy chạy ổn định).
 - **Người thực hiện:** người quản lý tài khoản Neon (theo `README.md`).
+- **Công cụ:** PostgreSQL client **≥ 18**, vì Neon chạy PostgreSQL 18 (mục 3.1).
 - **Kết nối:** dùng **host direct** của Neon (không dùng host có hậu tố `-pooler`) và bắt buộc `PGSSLMODE=require`.
 - **Nơi lưu trữ:** thư mục ngoài repo trên máy người quản lý (ví dụ `~/teamwork-backups/` hoặc ổ riêng được bảo vệ). Không đồng bộ lên nơi công khai, không chia sẻ qua chat/issue/PR.
 
@@ -205,7 +209,7 @@ unset PGPASSWORD
 
 Luôn kiểm thử bản sao lưu trước khi đụng branch chính hoặc đổi `DB_URL` trên Render:
 
-1. Tạo một **branch Neon mới** (hoặc dựng một PostgreSQL 17 tạm trên máy cá nhân).
+1. Tạo một **branch Neon mới** (hoặc dựng một PostgreSQL 18 tạm trên máy cá nhân, cùng phiên bản với Neon).
 2. Trỏ biến `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE` tới branch Neon mới / DB tạm.
 3. Chạy `./scripts/restore-db.sh --yes <duong-dan-tep>.dump`.
 4. Kiểm tra số lượng bảng, dữ liệu nghiệp vụ, `flyway_schema_history` và ràng buộc `meetings <-> meeting_time_slots`.
