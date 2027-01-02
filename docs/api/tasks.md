@@ -221,7 +221,7 @@ Thứ tự kiểm tra: `401` → lỗi tham số (`400 BAD_REQUEST`, `400 VALIDA
 |---|---|---|
 | 401 | `UNAUTHORIZED` | Thiếu token, token sai hoặc hết hạn |
 | 400 | `BAD_REQUEST` | `status` không thuộc `TODO`, `IN_PROGRESS`, `DONE`; hoặc `groupId`, `assigneeId`, `page`, `size` không phải số nguyên |
-| 400 | `VALIDATION_ERROR` | `page < 0`, `size < 1` hoặc `size > 100`; `errors[].field` là `page` hoặc `size` |
+| 400 | `VALIDATION_ERROR` | `page < 0`, `size < 1`, `size > 100`, hoặc `q` chứa ký tự NUL (`%00`); `errors[].field` là `page`, `size` hoặc `q` |
 | 404 | `NOT_FOUND` | Nhóm không tồn tại hoặc người gọi không thuộc nhóm `groupId` |
 
 ## 5. Chi tiết nhiệm vụ: `GET /api/groups/{groupId}/tasks/{taskId}`

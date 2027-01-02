@@ -48,7 +48,8 @@ public class TaskController {
 			description = "Kết hợp các bộ lọc; q tìm trong tên, bỏ khoảng trắng hai đầu, không phân biệt hoa thường và bỏ qua nếu rỗng. Sắp xếp theo hạn chót rồi id tăng dần.")
 	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
 	@ApiResponse(responseCode = "400",
-			description = "BAD_REQUEST nếu status hoặc kiểu tham số sai; VALIDATION_ERROR nếu page/size ngoài khoảng.")
+			description = "BAD_REQUEST nếu status hoặc kiểu tham số sai; VALIDATION_ERROR nếu page/size ngoài khoảng"
+					+ " hoặc q chứa ký tự NUL (%00).")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND — nhóm không tồn tại hoặc người gọi không thuộc nhóm.")
 	public PageResponse<TaskSummaryResponse> list(@CurrentUserId Long userId, @PathVariable Long groupId,
 			@RequestParam(required = false) String q,

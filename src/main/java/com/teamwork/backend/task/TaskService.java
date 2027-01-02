@@ -19,6 +19,7 @@ import com.teamwork.backend.common.error.CommonErrorCode;
 import com.teamwork.backend.common.error.FieldErrorDetail;
 import com.teamwork.backend.common.error.FieldValidationException;
 import com.teamwork.backend.common.page.PageResponse;
+import com.teamwork.backend.common.search.SearchQuery;
 import com.teamwork.backend.group.GroupRole;
 import com.teamwork.backend.task.dto.CreateTaskRequest;
 import com.teamwork.backend.task.dto.TaskDetailResponse;
@@ -72,8 +73,8 @@ public class TaskService {
 	@Transactional(readOnly = true)
 	public PageResponse<TaskSummaryResponse> listTasks(Long groupId, Long currentUserId, String q, TaskStatus status,
 			Long assigneeId, int page, int size) {
+		String normalizedQuery = SearchQuery.normalize(q);
 		this.groupAccessService.requireMember(groupId, currentUserId);
-		String normalizedQuery = q == null ? "" : q.strip();
 		Specification<Task> specification = filterTasks(groupId, normalizedQuery, status, assigneeId);
 		Pageable pageable = PageRequest.of(page, size, DEFAULT_LIST_SORT);
 		if (pageable.getOffset() > Integer.MAX_VALUE) {
