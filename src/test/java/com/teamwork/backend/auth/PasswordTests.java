@@ -401,6 +401,50 @@ class PasswordTests {
 			.andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
 	}
 
+	/** Mỗi lần chỉ một trường sai kiểu, các trường còn lại hợp lệ. */
+	@ParameterizedTest
+	@ValueSource(strings = { "98765432", "true", "{\"a\":\"b\"}", "[\"98765432\"]" })
+	void nonStringFieldReturns400BadRequestAndKeepsPassword(String value) throws Exception {
+		String accessToken = accessToken();
+		String validChange = changeJson(OLD_PASSWORD, "98765432", "98765432");
+		for (String field : List.of("currentPassword", "newPassword", "confirmPassword")) {
+			assertBadRequest(change(accessToken, withRawValue(validChange, field, value)));
+		}
+		String validReset = resetJson(this.resetTokens.issue(this.user), "98765432", "98765432");
+		for (String field : List.of("token", "newPassword", "confirmPassword")) {
+			assertBadRequest(this.mvc.perform(json(post(RESET_PATH), withRawValue(validReset, field, value))));
+		}
+		assertBadRequest(this.mvc.perform(json(post(FORGOT_PATH), "{\"email\":" + value + "}")));
+
+		assertPasswordUnchanged();
+		assertThat(sentEmails()).isEmpty();
+	}
+
+	@Test
+	void nullFieldsKeepTheirOwnErrors() throws Exception {
+		change(accessToken(), withRawValue(changeJson(OLD_PASSWORD, NEW_PASSWORD, NEW_PASSWORD), "currentPassword", "null"))
+			.andExpect(fieldError("currentPassword", "Mật khẩu hiện tại không được để trống"));
+		this.mvc.perform(json(post(FORGOT_PATH), "{\"email\":null}"))
+			.andExpect(fieldError("email", "Email không được để trống"));
+		assertInvalidToken(this.mvc.perform(
+				json(post(RESET_PATH), withRawValue(resetJson("x", NEW_PASSWORD, NEW_PASSWORD), "token", "null"))));
+	}
+
+	/** Thay giá trị chuỗi của một trường bằng một giá trị JSON viết nguyên văn. */
+	private static String withRawValue(String body, String field, String value) {
+		String changed = body.replaceFirst("\"" + field + "\":\"[^\"]*\"",
+				Matcher.quoteReplacement("\"" + field + "\":" + value));
+		assertThat(changed).isNotEqualTo(body);
+		return changed;
+	}
+
+	private static void assertBadRequest(ResultActions result) throws Exception {
+		result.andExpect(status().isBadRequest())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+			.andExpect(jsonPath("$.errors").doesNotExist());
+	}
+
 	/** Quá ngắn, quá 64 ký tự, và 25 ký tự nhưng 75 byte UTF-8. */
 	private static List<String> invalidPasswords() {
 		return List.of("ngan-7k", "x".repeat(65), "ệ".repeat(25));

@@ -57,7 +57,7 @@ public class UserController {
 	@Operation(summary = "Sửa họ tên của tôi",
 			description = "Bỏ khoảng trắng hai đầu họ tên.")
 	@ApiResponse(responseCode = "200", description = "Thành công", useReturnTypeSchema = true)
-	@ApiResponse(responseCode = "400", description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu họ tên trống hoặc quá 100 ký tự.")
+	@ApiResponse(responseCode = "400", description = "BAD_REQUEST nếu JSON sai hoặc trường sai kiểu; VALIDATION_ERROR nếu họ tên trống hoặc quá 100 ký tự.")
 	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
 	public UserResponse updateMe(@CurrentUserId Long userId, @Valid @RequestBody UpdateUserRequest request) {
 		return this.userService.updateCurrentUser(userId, request);
@@ -68,7 +68,7 @@ public class UserController {
 	@Operation(summary = "Đổi mật khẩu của tôi",
 			description = "Token đăng nhập đã phát hành vẫn còn hiệu lực tới khi hết hạn.")
 	@ApiResponse(responseCode = "400",
-			description = "BAD_REQUEST nếu JSON sai; VALIDATION_ERROR nếu sai mật khẩu hiện tại, mật khẩu mới sai quy tắc, "
+			description = "BAD_REQUEST nếu JSON sai hoặc trường sai kiểu; VALIDATION_ERROR nếu sai mật khẩu hiện tại, mật khẩu mới sai quy tắc, "
 					+ "không khớp xác nhận hoặc trùng mật khẩu hiện tại.")
 	@ApiResponse(responseCode = "401", description = "UNAUTHORIZED — thiếu JWT, JWT sai, hết hạn hoặc tài khoản không còn tồn tại.")
 	public void changePassword(@CurrentUserId Long userId, @Valid @RequestBody ChangePasswordRequest request) {

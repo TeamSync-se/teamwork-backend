@@ -1,7 +1,9 @@
 package com.teamwork.backend.user.dto;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * Dữ liệu cập nhật thông tin cá nhân của người đang đăng nhập ({@code PATCH /api/users/me}), theo mục 3 của
@@ -15,6 +17,7 @@ public record UpdateUserRequest(
 
 		@NotBlank(message = "Họ tên không được để trống")
 		@Size(max = 100, message = "Họ tên tối đa 100 ký tự")
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String fullName) {
 
 	public UpdateUserRequest {

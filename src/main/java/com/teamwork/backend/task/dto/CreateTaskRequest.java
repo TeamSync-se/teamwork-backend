@@ -2,6 +2,7 @@ package com.teamwork.backend.task.dto;
 
 import java.time.LocalDate;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;

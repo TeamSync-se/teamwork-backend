@@ -1,5 +1,6 @@
 package com.teamwork.backend.meeting.dto;
 
+import com.teamwork.backend.common.json.StrictJsonDeserializers;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -12,13 +13,13 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  */
 public record ConfirmMeetingRequest(
 		@NotNull(message = "Khung giờ chính thức không được để trống")
-		@JsonDeserialize(using = StrictLongDeserializer.class)
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictLongDeserializer.class)
 		Long confirmedSlotId,
 
 		@Schema(types = { "string", "null" }, maxLength = 500,
 				description = "Bỏ qua/null giữ link cũ; chuỗi trắng xóa link; nếu có nội dung cần URL HTTP(S) hợp lệ.")
 		@ExternalLink
-		@JsonDeserialize(using = StrictStringDeserializer.class)
+		@JsonDeserialize(using = StrictJsonDeserializers.StrictStringDeserializer.class)
 		String externalLink) {
 
 	public ConfirmMeetingRequest {
